@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from agent.sandbox import SandboxPolicy, run_python_sandboxed
 from agent.tools.base import BaseTool, ToolRegistry
 
 _MAX_OUTPUT_BYTES = 20_000
@@ -368,6 +369,55 @@ def _kill_process(process: asyncio.subprocess.Process) -> None:
         pass
 
 
+class RunPythonSandboxTool(BaseTool):
+    """在强隔离沙箱中执行纯 Python 计算、数据分析与算法验证代码。"""
+
+    name = "run_python_sandbox"
+    description = (
+        "在多层隔离沙箱（AST 静态审查 + sys.addaudithook + OS 内存/CPU 限额 + 无网络无文件权限）"
+        "中执行纯 Python 代码，适合数学计算、JSON/数据处理、算法验证与生成 SVG/文本。"
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "code": {
+                "type": "string",
+                "description": "要执行的纯 Python 代码片段（使用 print 输出结果）",
+            },
+            "timeout_seconds": {
+                "type": "number",
+                "description": "超时秒数（1-15，默认 5）",
+                "minimum": 1,
+                "maximum": 15,
+            },
+        },
+        "required": ["code"],
+    }
+
+    async def execute(self, code: str, timeout_seconds: float = 5.0, **_: Any) -> str:
+        timeout = max(1.0, min(float(timeout_seconds or 5.0), 15.0))
+        policy = SandboxPolicy(timeout_seconds=timeout, cpu_seconds=int(timeout) + 1)
+        result = await run_python_sandboxed(code, policy=policy)
+        if result.blocked_reason:
+            return f"沙箱拒绝执行：{result.blocked_reason}"
+        status = (
+            f"超时（限制 {timeout:g} 秒，进程已终止）"
+            if result.timed_out
+            else ("成功" if result.ok else f"失败（退出码 {result.exit_code}）")
+        )
+        parts = [
+            f"沙箱执行状态：{status}",
+            f"耗时：{result.elapsed_ms} ms",
+        ]
+        if result.stdout:
+            parts.append(f"标准输出：\n{result.stdout}")
+        if result.stderr:
+            parts.append(f"错误输出：\n{result.stderr}")
+        if result.truncated:
+            parts.append("[输出已截断]")
+        return "\n\n".join(parts)
+
+
 def register_code_execution_tools(
     registry: ToolRegistry,
     workspace: Path,
@@ -382,6 +432,11 @@ def register_code_execution_tools(
         aliases=("Python语法检查", "编译检查", "检查代码"),
     )
     registry.register(
+        RunPythonSandboxTool(),
+        risk="read-only",
+        aliases=("运行Python", "沙箱计算", "执行代码", "python sandbox"),
+    )
+    registry.register(
         RunTestsTool(workspace, max_timeout_seconds=process_timeout),
         risk="external-side-effect",
         aliases=("运行测试", "pytest", "验证代码", "测试代码"),
@@ -390,6 +445,7 @@ def register_code_execution_tools(
 
 __all__ = [
     "CheckPythonSyntaxTool",
+    "RunPythonSandboxTool",
     "RunTestsTool",
     "register_code_execution_tools",
 ]

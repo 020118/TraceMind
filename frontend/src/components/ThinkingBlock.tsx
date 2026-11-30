@@ -23,6 +23,7 @@ export function toolLabel(name: string): string {
     edit_file: "修改文件",
     delete_file: "删除文件",
     check_python_syntax: "Python 语法检查",
+    run_python_sandbox: "沙箱执行 Python",
     run_tests: "运行测试",
     git_status: "查看 Git 状态",
     git_diff: "查看代码 Diff",
