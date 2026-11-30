@@ -464,7 +464,7 @@ class AgentLoop:
         """Schedule background LLM title generation after the first turn."""
         if self.light_provider is None:
             return
-        if not user_content or not reply:
+        if len((user_content or "").strip()) < 4 or not reply:
             return
         if len(getattr(session, "messages", []) or []) > 2:
             return
@@ -502,6 +502,7 @@ class AgentLoop:
                     model=model,
                     max_tokens=40,
                     temperature=0.2,
+                    disable_thinking=True,
                 ),
                 timeout=12.0,
             )
