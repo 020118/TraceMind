@@ -311,6 +311,21 @@ def create_app(
         summary["daily_budget_usd"] = parse_float_env("AGENT_DAILY_BUDGET_USD", 0.0)
         return summary
 
+    @application.get(
+        "/v1/metrics/runtime",
+        tags=["system"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def runtime_metrics(request: Request) -> dict[str, Any]:
+        """Return live concurrency, circuit breaker, cache and journal telemetry."""
+        runtime = request.app.state.runtime
+        resilience = getattr(runtime, "llm_resilience", None)
+        store = _reliability_store(runtime)
+        return {
+            "llm": resilience.metrics() if resilience is not None else {},
+            "reliability": store.stats() if store is not None and hasattr(store, "stats") else {},
+        }
+
     @application.get("/ready", tags=["system"])
     async def ready(request: Request) -> dict[str, Any]:
         runtime = getattr(request.app.state, "runtime", None)
