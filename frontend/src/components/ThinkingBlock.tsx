@@ -32,7 +32,8 @@ export function toolLabel(name: string): string {
     web_search: "搜索网络",
     web_fetch: "读取网页",
     knowledge_search: "检索知识库",
-    knowledge_list_documents: "查看知识库"
+    knowledge_list_documents: "查看知识库",
+    spawn_subagents: "多 Agent 并行编排"
   };
   return labels[name] || name;
 }

@@ -36,6 +36,7 @@ from agent.tools.amap import register_all_amap_tools as register_amap_direct
 from agent.tools.base import BaseTool, ToolRegistry
 from agent.tools.code_execution import register_code_execution_tools
 from agent.tools.code_review import register_code_review_tool
+from agent.multi_agent import register_multi_agent_tools
 from agent.tools.filesystem import register_filesystem_tools
 from agent.tools.git_tools import register_git_tools
 from agent.tools.mcp_client import register_mcp_server
@@ -228,6 +229,18 @@ class AgentRuntime:
                 model=main_cfg.model,
             )
             light_provider = self._build_light_provider(loop_provider)
+            light_model = (
+                self.config.llm.fast.model
+                if self.config.llm.fast is not None
+                else main_cfg.model
+            )
+            register_multi_agent_tools(
+                self.tools,
+                provider=loop_provider,
+                default_model=main_cfg.model,
+                light_provider=light_provider,
+                light_model=light_model,
+            )
             vl_provider = self._build_vl_provider()
             vl_cfg = self.config.llm.vl
             self.agent_loop = AgentLoop(
