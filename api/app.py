@@ -35,11 +35,15 @@ from agent.reliability.journal import (
     TASK_INTERRUPTED,
     TASK_NEEDS_REVIEW,
 )
+from api.memory_inspector import add_memory_item, delete_memory_item, list_memory_items
 from api.models import (
     ChatAttachment,
     ChatRequest,
     ChatResponse,
     HealthResponse,
+    MemoryCreateRequest,
+    MemoryItem,
+    MemoryListResponse,
     OperationDecideRequest,
     OperationDecisionRequest,
     PendingConfirmation,
@@ -439,6 +443,60 @@ def create_app(
         if not store.delete_template(template_id):
             raise HTTPException(status_code=404, detail="Template not found")
         return {"deleted_template_id": template_id}
+
+    @application.get(
+        "/v1/memory/items",
+        response_model=MemoryListResponse,
+        tags=["memory"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def get_memory_items(
+        request: Request,
+        q: str = "",
+        layer: str | None = None,
+    ) -> MemoryListResponse:
+        workspace = getattr(request.app.state.runtime, "workspace", None)
+        if workspace is None:
+            return MemoryListResponse(items=[])
+        items = list_memory_items(Path(workspace), query=q, layer=layer)
+        return MemoryListResponse(items=[MemoryItem(**it) for it in items])
+
+    @application.post(
+        "/v1/memory/items",
+        response_model=MemoryItem,
+        tags=["memory"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def create_memory_item(
+        payload: MemoryCreateRequest,
+        request: Request,
+    ) -> MemoryItem:
+        workspace = getattr(request.app.state.runtime, "workspace", None)
+        if workspace is None:
+            raise HTTPException(status_code=503, detail="Workspace is unavailable")
+        try:
+            created = add_memory_item(
+                Path(workspace), content=payload.content, layer=payload.layer
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return MemoryItem(**created)
+
+    @application.delete(
+        "/v1/memory/items/{item_id}",
+        tags=["memory"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def remove_memory_item(
+        item_id: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        workspace = getattr(request.app.state.runtime, "workspace", None)
+        if workspace is None:
+            raise HTTPException(status_code=503, detail="Workspace is unavailable")
+        if not delete_memory_item(Path(workspace), item_id):
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        return {"deleted_memory_id": item_id}
 
     @application.get("/ready", tags=["system"])
     async def ready(request: Request) -> dict[str, Any]:

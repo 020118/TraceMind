@@ -209,3 +209,20 @@ class SessionForkResponse(BaseModel):
     session: SessionSummary
     copied_messages: int = 0
 
+
+class MemoryItem(BaseModel):
+    id: str
+    layer: str
+    section: str = ""
+    content: str
+    line_no: int = 0
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=500)
+    layer: str = Field(default="memory", pattern="^(memory|pending)$")
+
+
+class MemoryListResponse(BaseModel):
+    items: list[MemoryItem] = Field(default_factory=list)
+
