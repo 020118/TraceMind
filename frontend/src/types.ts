@@ -240,6 +240,26 @@ export interface MemoryItem {
   line_no: number;
 }
 
+export interface KnowledgeSearchHit {
+  chunk_id: string;
+  document_id: string;
+  title: string;
+  source_path: string;
+  heading: string;
+  text: string;
+  score: number;
+  semantic_score: number;
+  keyword_score: number;
+  citation: string;
+}
+
+export interface KnowledgeSearchResponse {
+  query: string;
+  total: number;
+  latency_ms: number;
+  hits: KnowledgeSearchHit[];
+}
+
 export interface ChatMessage extends SessionMessage {
   id: string;
   elapsedMs?: number;

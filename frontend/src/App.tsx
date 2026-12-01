@@ -1023,6 +1023,7 @@ export default function App() {
 
       <KnowledgeModal
         open={knowledgeModalOpen}
+        apiKey={apiKey}
         documents={knowledge}
         busy={knowledgeBusy}
         onClose={() => setKnowledgeModalOpen(false)}

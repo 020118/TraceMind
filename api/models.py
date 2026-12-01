@@ -149,6 +149,31 @@ class KnowledgeDocumentListResponse(BaseModel):
     documents: list[KnowledgeDocument] = Field(default_factory=list)
 
 
+class KnowledgeSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+    top_k: int = Field(default=5, ge=1, le=20)
+
+
+class KnowledgeSearchHit(BaseModel):
+    chunk_id: str
+    document_id: str
+    title: str
+    source_path: str
+    heading: str = ""
+    text: str
+    score: float
+    semantic_score: float = 0.0
+    keyword_score: float = 0.0
+    citation: str = ""
+
+
+class KnowledgeSearchResponse(BaseModel):
+    query: str
+    total: int
+    latency_ms: float
+    hits: list[KnowledgeSearchHit] = Field(default_factory=list)
+
+
 class SearchResult(BaseModel):
     session_id: str
     role: str
