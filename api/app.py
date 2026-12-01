@@ -43,6 +43,9 @@ from api.models import (
     OperationDecideRequest,
     OperationDecisionRequest,
     PendingConfirmation,
+    PromptTemplateCreateRequest,
+    PromptTemplateItem,
+    PromptTemplateListResponse,
     SessionCreateResponse,
     SessionDeleteResponse,
     SessionHistoryResponse,
@@ -62,6 +65,7 @@ from api.models import (
     SearchResponse,
     SearchResult,
 )
+from api.templates_store import PromptTemplateStore
 
 RuntimeFactory = Callable[[], Any]
 
@@ -236,9 +240,16 @@ def create_app(
         workspace = getattr(runtime, "workspace", None)
         if workspace is not None:
             cleanup_expired_attachments(Path(workspace))
+            app.state.template_store = PromptTemplateStore(
+                Path(workspace) / ".agent_state" / "prompt_templates.db"
+            )
+        else:
+            app.state.template_store = None
         try:
             yield
         finally:
+            if getattr(app.state, "template_store", None) is not None:
+                app.state.template_store.close()
             await runtime.stop()
 
     application = FastAPI(
@@ -325,6 +336,61 @@ def create_app(
             "llm": resilience.metrics() if resilience is not None else {},
             "reliability": store.stats() if store is not None and hasattr(store, "stats") else {},
         }
+
+    @application.get(
+        "/v1/templates",
+        response_model=PromptTemplateListResponse,
+        tags=["templates"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def list_templates(request: Request) -> PromptTemplateListResponse:
+        store = getattr(request.app.state, "template_store", None)
+        if store is None:
+            return PromptTemplateListResponse(templates=[])
+        return PromptTemplateListResponse(
+            templates=[PromptTemplateItem(**item) for item in store.list_templates()]
+        )
+
+    @application.post(
+        "/v1/templates",
+        response_model=PromptTemplateItem,
+        tags=["templates"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def create_template(
+        payload: PromptTemplateCreateRequest,
+        request: Request,
+    ) -> PromptTemplateItem:
+        store = getattr(request.app.state, "template_store", None)
+        if store is None:
+            raise HTTPException(status_code=503, detail="Template store is unavailable")
+        try:
+            created = store.create_template(
+                title=payload.title,
+                prompt=payload.prompt,
+                slash_command=payload.slash_command,
+                category=payload.category,
+                mode=payload.mode,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return PromptTemplateItem(**created)
+
+    @application.delete(
+        "/v1/templates/{template_id}",
+        tags=["templates"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def delete_template(
+        template_id: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        store = getattr(request.app.state, "template_store", None)
+        if store is None:
+            raise HTTPException(status_code=503, detail="Template store is unavailable")
+        if not store.delete_template(template_id):
+            raise HTTPException(status_code=404, detail="Template not found")
+        return {"deleted_template_id": template_id}
 
     @application.get("/ready", tags=["system"])
     async def ready(request: Request) -> dict[str, Any]:

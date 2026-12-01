@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Command, Download, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import {
   ApiError,
   createSession,
+  createTemplate,
   decideOperation,
   deleteKnowledge,
   deleteSession,
+  deleteTemplate,
   getApiBaseUrl,
   getHistory,
   getUsage,
   interruptSession,
   listKnowledge,
   listSessions,
+  listTemplates,
   patchSession,
   resumeTask,
   searchSessions,
@@ -25,6 +28,7 @@ import { Composer } from "./components/Composer";
 import { KnowledgeModal } from "./components/KnowledgeModal";
 import { CanvasDrawer, type CanvasArtifact } from "./components/CanvasDrawer";
 import { ApprovalModal } from "./components/ApprovalModal";
+import { CommandPalette } from "./components/CommandPalette";
 import { MessageItem } from "./components/MessageItem";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
@@ -38,6 +42,7 @@ import type {
   ChatResponse,
   KnowledgeDocument,
   PendingConfirmation,
+  PromptTemplate,
   SearchResult,
   SessionSummary,
   ToolTraceItem,
@@ -120,6 +125,8 @@ export default function App() {
   const [knowledge, setKnowledge] = useState<KnowledgeDocument[]>([]);
   const [knowledgeModalOpen, setKnowledgeModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [templates, setTemplates] = useState<PromptTemplate[]>([]);
   const [canvasArtifact, setCanvasArtifact] = useState<CanvasArtifact | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const debouncedSearch = useDebouncedValue(searchQuery, 250);
@@ -731,6 +738,30 @@ export default function App() {
         ]
       : sessions;
 
+  async function refreshTemplates() {
+    try {
+      const response = await listTemplates(apiKey);
+      setTemplates(response.templates);
+    } catch {
+      // ignore if offline
+    }
+  }
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    void refreshTemplates();
+  }, [apiKey, historyVersion]);
+
   const activeSession = sidebarSessions.find((s) => s.session_id === sessionId);
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
@@ -807,6 +838,15 @@ export default function App() {
               </div>
             </div>
             <div className="heading-meta">
+              <button
+                type="button"
+                className="export-btn"
+                onClick={() => setCommandPaletteOpen(true)}
+                title="打开快捷命令与工作流模板 (Cmd/Ctrl + K)"
+              >
+                <Command size={13} />
+                <span>⌘K</span>
+              </button>
               {messages.length > 0 && (
                 <button
                   type="button"
@@ -930,6 +970,34 @@ export default function App() {
         pending={pending}
         busy={busy}
         onDecide={(decision) => void handleDecision(decision)}
+      />
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        theme={theme}
+        sessions={sidebarSessions}
+        templates={templates}
+        canExport={messages.length > 0}
+        onClose={() => setCommandPaletteOpen(false)}
+        onNewSession={() => void resetSession()}
+        onSelectSession={selectSession}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onOpenKnowledge={() => setKnowledgeModalOpen(true)}
+        onOpenSettings={() => setSettingsModalOpen(true)}
+        onExportMarkdown={handleExportMarkdown}
+        onApplyTemplate={(tpl) => {
+          setMode(tpl.mode);
+          localStorage.setItem("tracemind.mode", tpl.mode);
+          setInput(tpl.prompt);
+        }}
+        onCreateTemplate={async (payload) => {
+          await createTemplate(payload, apiKey);
+          await refreshTemplates();
+        }}
+        onDeleteTemplate={async (templateId) => {
+          await deleteTemplate(templateId, apiKey);
+          await refreshTemplates();
+        }}
       />
     </div>
   );
