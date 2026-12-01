@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Command, Download, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { BarChart2, Command, Download, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import {
   ApiError,
   createSession,
@@ -31,6 +31,7 @@ import { CanvasDrawer, type CanvasArtifact } from "./components/CanvasDrawer";
 import { ApprovalModal } from "./components/ApprovalModal";
 import { CommandPalette } from "./components/CommandPalette";
 import { MemoryModal } from "./components/MemoryModal";
+import { SessionStatsModal } from "./components/SessionStatsModal";
 import { TelemetryModal } from "./components/TelemetryModal";
 import { MessageItem } from "./components/MessageItem";
 import { SettingsModal } from "./components/SettingsModal";
@@ -133,6 +134,7 @@ export default function App() {
   const [knowledge, setKnowledge] = useState<KnowledgeDocument[]>([]);
   const [knowledgeModalOpen, setKnowledgeModalOpen] = useState(false);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
+  const [statsModalOpen, setStatsModalOpen] = useState(false);
   const [telemetryModalOpen, setTelemetryModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -930,15 +932,26 @@ export default function App() {
                 <span>⌘K</span>
               </button>
               {messages.length > 0 && (
-                <button
-                  type="button"
-                  className="export-btn"
-                  onClick={handleExportMarkdown}
-                  title="导出对话为 Markdown"
-                >
-                  <Download size={13} />
-                  <span>导出</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="export-btn"
+                    onClick={() => setStatsModalOpen(true)}
+                    title="查看当前会话统计分析"
+                  >
+                    <BarChart2 size={13} />
+                    <span>统计</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="export-btn"
+                    onClick={handleExportMarkdown}
+                    title="导出对话为 Markdown"
+                  >
+                    <Download size={13} />
+                    <span>导出</span>
+                  </button>
+                </>
               )}
               <span className="message-count">{messages.length} 条消息</span>
               <div className={`service-pill ${serviceStatus}`}>
@@ -1053,6 +1066,13 @@ export default function App() {
         open={memoryModalOpen}
         apiKey={apiKey}
         onClose={() => setMemoryModalOpen(false)}
+      />
+
+      <SessionStatsModal
+        open={statsModalOpen}
+        sessionId={sessionId}
+        apiKey={apiKey}
+        onClose={() => setStatsModalOpen(false)}
       />
 
       <TelemetryModal

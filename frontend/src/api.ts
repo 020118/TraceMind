@@ -13,6 +13,7 @@ import type {
   SessionDeleteResponse,
   SessionHistoryResponse,
   SessionListResponse,
+  SessionStatsResponse,
   SessionSummary,
   SessionTruncateResponse,
   TaskRunDetail,
@@ -252,6 +253,16 @@ export function forkSession(
       method: "POST",
       body: JSON.stringify({ up_to_seq: upToSeq ?? null })
     }
+  );
+}
+
+export function getSessionStats(
+  sessionId: string,
+  apiKey: string
+): Promise<SessionStatsResponse> {
+  return request<SessionStatsResponse>(
+    `/v1/sessions/${encodeURIComponent(sessionId)}/stats`,
+    apiKey
   );
 }
 

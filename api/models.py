@@ -207,7 +207,32 @@ class SessionForkRequest(BaseModel):
 
 class SessionForkResponse(BaseModel):
     session: SessionSummary
-    copied_messages: int = 0
+    copied_messages: int
+
+
+class ToolUsageStat(BaseModel):
+    name: str
+    calls: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    avg_duration_ms: float = 0.0
+
+
+class SessionStatsResponse(BaseModel):
+    session_id: str
+    title: str = "新会话"
+    pinned: bool = False
+    forked_from: str = ""
+    total_messages: int = 0
+    user_messages: int = 0
+    assistant_messages: int = 0
+    total_chars: int = 0
+    estimated_tokens: int = 0
+    total_tool_calls: int = 0
+    tool_success_rate: float = 100.0
+    tools: list[ToolUsageStat] = Field(default_factory=list)
+    created_at: str = ""
+    updated_at: str = ""
 
 
 class MemoryItem(BaseModel):

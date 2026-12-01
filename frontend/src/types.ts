@@ -240,6 +240,31 @@ export interface MemoryItem {
   line_no: number;
 }
 
+export interface ToolUsageStat {
+  name: string;
+  calls: number;
+  succeeded: number;
+  failed: number;
+  avg_duration_ms: number;
+}
+
+export interface SessionStatsResponse {
+  session_id: string;
+  title: string;
+  pinned: boolean;
+  forked_from: string;
+  total_messages: number;
+  user_messages: number;
+  assistant_messages: number;
+  total_chars: number;
+  estimated_tokens: number;
+  total_tool_calls: number;
+  tool_success_rate: number;
+  tools: ToolUsageStat[];
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ChatMessage extends SessionMessage {
   id: string;
   elapsedMs?: number;
