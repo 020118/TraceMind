@@ -1,0 +1,55 @@
+{
+  "generated_at": "2026-12-01 03:19:48 UTC",
+  "total_duration_ms": 689.3,
+  "rag": {
+    "corpus_docs": 10,
+    "queries": 10,
+    "ingest_ms": 31.04,
+    "recall_at_1": 1.0,
+    "recall_at_3": 1.0,
+    "recall_at_5": 1.0,
+    "mrr": 1.0,
+    "ndcg_at_5": 1.0,
+    "cold_p50_ms": 0.4,
+    "cold_p95_ms": 5.37,
+    "warm_p50_ms": 0.0,
+    "cache_speedup_x": 40.0
+  },
+  "multi_agent": {
+    "tasks": 4,
+    "sequential_wall_ms": 331.4,
+    "parallel_wall_ms": 91.96,
+    "speedup_x": 3.6,
+    "parallel_efficiency_pct": 90.0,
+    "success_rate": 1.0
+  },
+  "llm_resilience": {
+    "total_requests": 24,
+    "upstream_calls": 6,
+    "upstream_saved_pct": 75.0,
+    "coalesced_hits": 18,
+    "cache_hits": 0,
+    "peak_in_flight": 6,
+    "throughput_rps": 702.8,
+    "p95_latency_ms": 32.62,
+    "failover_success_rate": 1.0
+  },
+  "sandbox": {
+    "malicious_cases": 10,
+    "benign_cases": 5,
+    "attack_block_rate": 1.0,
+    "benign_pass_rate": 1.0,
+    "security_f1": 1.0,
+    "ast_reject_p95_ms": 0.24,
+    "exec_p50_ms": 29.33,
+    "exec_p95_ms": 63.24
+  },
+  "tool_routing": {
+    "registered_tools": 18,
+    "cases": 12,
+    "top1_accuracy": 1.0,
+    "top3_accuracy": 1.0,
+    "mrr": 1.0,
+    "p95_latency_ms": 0.75
+  }
+}
