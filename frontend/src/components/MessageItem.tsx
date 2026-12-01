@@ -203,10 +203,10 @@ export function MessageItem({
                 type="button"
                 disabled={busy}
                 onClick={() => onFork(message)}
-                title="从此处分叉出一个独立新会话"
+                title="从此处创建分支会话"
               >
                 <GitBranch size={13} />
-                <span>分叉</span>
+                <span>分支</span>
               </button>
             )}
           </div>
