@@ -4,6 +4,11 @@ import {
   BookOpen,
   Brain,
   Check,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   MessageSquare,
   Moon,
   Pencil,
@@ -16,7 +21,7 @@ import {
   Upload,
   X
 } from "lucide-react";
-import type { SearchResult, SessionSummary } from "../types";
+import type { ProjectItem, SearchResult, SessionSummary } from "../types";
 
 function sessionGroupLabel(session: SessionSummary): string {
   if (session.pinned) return "置顶会话";
@@ -25,7 +30,10 @@ function sessionGroupLabel(session: SessionSummary): string {
   if (Number.isNaN(parsed.getTime())) return "更早";
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const diffDays = Math.floor((startOfToday - new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime()) / 86_400_000);
+  const diffDays = Math.floor(
+    (startOfToday - new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime()) /
+      86_400_000
+  );
   if (diffDays <= 0) return "今天";
   if (diffDays === 1) return "昨天";
   if (diffDays <= 7) return "最近 7 天";
@@ -35,6 +43,7 @@ function sessionGroupLabel(session: SessionSummary): string {
 interface SidebarProps {
   open: boolean;
   avatarSrc: string;
+  projects: ProjectItem[];
   sessions: SessionSummary[];
   activeSessionId: string;
   busySessions: Record<string, boolean>;
@@ -45,6 +54,11 @@ interface SidebarProps {
   theme: "light" | "dark";
   onCloseMobile: () => void;
   onNewSession: () => void;
+  onNewProject: () => void;
+  onNewProjectSession: (project: ProjectItem) => void;
+  onToggleProjectCollapse: (project: ProjectItem) => void;
+  onOpenProjectMemory: (project: ProjectItem) => void;
+  onDeleteProject: (project: ProjectItem) => void;
   onSelectSession: (sessionId: string) => void;
   onRenameSession: (session: SessionSummary, title: string) => void;
   onTogglePin: (session: SessionSummary) => void;
@@ -61,6 +75,7 @@ interface SidebarProps {
 export function Sidebar({
   open,
   avatarSrc,
+  projects,
   sessions,
   activeSessionId,
   busySessions,
@@ -71,6 +86,11 @@ export function Sidebar({
   theme,
   onCloseMobile,
   onNewSession,
+  onNewProject,
+  onNewProjectSession,
+  onToggleProjectCollapse,
+  onOpenProjectMemory,
+  onDeleteProject,
   onSelectSession,
   onRenameSession,
   onTogglePin,
@@ -86,8 +106,23 @@ export function Sidebar({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
 
-  const groups = new Map<string, SessionSummary[]>();
+  const projectIds = new Set(projects.map((p) => p.id));
+  const sessionsByProject = new Map<string, SessionSummary[]>();
+  const looseSessions: SessionSummary[] = [];
+
   for (const session of sessions) {
+    const pid = session.project_id || "";
+    if (pid && projectIds.has(pid)) {
+      const arr = sessionsByProject.get(pid) || [];
+      arr.push(session);
+      sessionsByProject.set(pid, arr);
+    } else {
+      looseSessions.push(session);
+    }
+  }
+
+  const groups = new Map<string, SessionSummary[]>();
+  for (const session of looseSessions) {
     const label = sessionGroupLabel(session);
     const list = groups.get(label) || [];
     list.push(session);
@@ -105,6 +140,85 @@ export function Sidebar({
     if (clean && clean !== session.title) {
       onRenameSession(session, clean);
     }
+  }
+
+  function renderSessionRow(session: SessionSummary) {
+    const isActive = session.session_id === activeSessionId;
+    const isGenerating = Boolean(busySessions[session.session_id]);
+    const isRenaming = renamingId === session.session_id;
+    return (
+      <div className={`session-row ${isActive ? "active" : ""}`} key={session.session_id}>
+        {isRenaming ? (
+          <div className="session-rename-row">
+            <input
+              value={renameDraft}
+              onChange={(event) => setRenameDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") commitRename(session);
+                if (event.key === "Escape") setRenamingId(null);
+              }}
+              onBlur={() => commitRename(session)}
+              autoFocus
+            />
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => commitRename(session)}
+              aria-label="保存标题"
+            >
+              <Check size={13} />
+            </button>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={`session-card ${isActive ? "active" : ""}`}
+              onClick={() => {
+                onSelectSession(session.session_id);
+                onCloseMobile();
+              }}
+              title={session.preview || session.title}
+            >
+              <span className={`session-icon ${isGenerating ? "busy" : ""}`}>
+                {session.pinned ? <Pin size={12} /> : <MessageSquare size={12} />}
+              </span>
+              <span className="session-copy">
+                <strong>{session.title}</strong>
+                <small>{isGenerating ? "正在生成…" : session.preview || "新会话"}</small>
+              </span>
+            </button>
+            <div className="session-row-actions">
+              <button
+                type="button"
+                onClick={() => onTogglePin(session)}
+                title={session.pinned ? "取消置顶" : "置顶会话"}
+                aria-label={session.pinned ? "取消置顶" : "置顶会话"}
+              >
+                <Pin size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={() => startRename(session)}
+                title="重命名"
+                aria-label="重命名会话"
+              >
+                <Pencil size={12} />
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => onDeleteSession(session)}
+                title="删除会话"
+                aria-label="删除会话"
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -183,95 +297,105 @@ export function Sidebar({
         )}
 
         <div className="rail-section">
-          <div className="session-list">
-            {Array.from(groups.entries()).map(([groupLabel, items]) => (
-              <div className="session-group" key={groupLabel}>
-                <span className="eyebrow">{groupLabel}</span>
-                {items.map((session) => {
-                  const isActive = session.session_id === activeSessionId;
-                  const isGenerating = Boolean(busySessions[session.session_id]);
-                  const isRenaming = renamingId === session.session_id;
+          <div className="project-section">
+            <div className="project-section-head">
+              <span className="eyebrow">项目工作区</span>
+              <button
+                type="button"
+                className="project-add-btn"
+                onClick={onNewProject}
+                title="新建或选择文件夹作为项目"
+              >
+                <FolderPlus size={13} />
+                <span>新建项目</span>
+              </button>
+            </div>
+
+            {projects.length > 0 && (
+              <div className="project-tree">
+                {projects.map((project) => {
+                  const childSessions = sessionsByProject.get(project.id) || [];
                   return (
-                    <div
-                      className={`session-row ${isActive ? "active" : ""}`}
-                      key={session.session_id}
-                    >
-                      {isRenaming ? (
-                        <div className="session-rename-row">
-                          <input
-                            value={renameDraft}
-                            onChange={(event) => setRenameDraft(event.target.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter") commitRename(session);
-                              if (event.key === "Escape") setRenamingId(null);
-                            }}
-                            onBlur={() => commitRename(session)}
-                            autoFocus
-                          />
+                    <div className="project-node" key={project.id}>
+                      <div className="project-header">
+                        <button
+                          type="button"
+                          className="project-folder-btn"
+                          onClick={() => onToggleProjectCollapse(project)}
+                          title={`${project.root_path}\n点击${project.collapsed ? "展开" : "折叠"}`}
+                          aria-expanded={!project.collapsed}
+                        >
+                          {project.collapsed ? (
+                            <ChevronRight size={13} />
+                          ) : (
+                            <ChevronDown size={13} />
+                          )}
+                          {project.collapsed ? <Folder size={13} /> : <FolderOpen size={13} />}
+                          <span className="project-name">{project.name}</span>
+                          <em className="project-count">{childSessions.length}</em>
+                        </button>
+                        <div className="project-actions">
                           <button
                             type="button"
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => commitRename(session)}
-                            aria-label="保存标题"
-                          >
-                            <Check size={13} />
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            className={`session-card ${isActive ? "active" : ""}`}
                             onClick={() => {
-                              onSelectSession(session.session_id);
+                              onNewProjectSession(project);
                               onCloseMobile();
                             }}
-                            title={session.preview || session.title}
+                            title="在该项目下新建会话"
+                            aria-label={`在 ${project.name} 下新建会话`}
                           >
-                            <span className={`session-icon ${isGenerating ? "busy" : ""}`}>
-                              {session.pinned ? <Pin size={12} /> : <MessageSquare size={12} />}
-                            </span>
-                            <span className="session-copy">
-                              <strong>{session.title}</strong>
-                              <small>
-                                {isGenerating
-                                  ? "正在生成…"
-                                  : session.preview || "新会话"}
-                              </small>
-                            </span>
+                            <Plus size={12} />
                           </button>
-                          <div className="session-row-actions">
+                          <button
+                            type="button"
+                            onClick={() => onOpenProjectMemory(project)}
+                            title="查看/编辑项目共享记忆"
+                            aria-label={`${project.name} 共享记忆`}
+                          >
+                            <Brain size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => onDeleteProject(project)}
+                            title="移除项目（保留会话记录）"
+                            aria-label={`移除项目 ${project.name}`}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {!project.collapsed && (
+                        <div className="project-children">
+                          {childSessions.length === 0 ? (
                             <button
                               type="button"
-                              onClick={() => onTogglePin(session)}
-                              title={session.pinned ? "取消置顶" : "置顶会话"}
-                              aria-label={session.pinned ? "取消置顶" : "置顶会话"}
+                              className="project-empty-cta"
+                              onClick={() => {
+                                onNewProjectSession(project);
+                                onCloseMobile();
+                              }}
                             >
-                              <Pin size={12} />
+                              <Plus size={12} /> 在此项目中新建首个会话
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => startRename(session)}
-                              title="重命名"
-                              aria-label="重命名会话"
-                            >
-                              <Pencil size={12} />
-                            </button>
-                            <button
-                              type="button"
-                              className="danger"
-                              onClick={() => onDeleteSession(session)}
-                              title="删除会话"
-                              aria-label="删除会话"
-                            >
-                              <Trash2 size={12} />
-                            </button>
-                          </div>
-                        </>
+                          ) : (
+                            childSessions.map((session) => renderSessionRow(session))
+                          )}
+                        </div>
                       )}
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </div>
+
+          <div className="session-list">
+            {Array.from(groups.entries()).map(([groupLabel, items]) => (
+              <div className="session-group" key={groupLabel}>
+                <span className="eyebrow">{groupLabel}</span>
+                {items.map((session) => renderSessionRow(session))}
               </div>
             ))}
           </div>

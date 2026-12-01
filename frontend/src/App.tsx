@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { BarChart2, Command, Download, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { BarChart2, Command, Download, FolderOpen, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import {
   ApiError,
   createSession,
   createTemplate,
   decideOperation,
   deleteKnowledge,
+  deleteProject,
   deleteSession,
   deleteTemplate,
   exportSessionJson,
@@ -16,6 +17,7 @@ import {
   importSessionJson,
   interruptSession,
   listKnowledge,
+  listProjects,
   listSessions,
   listTemplates,
   patchSession,
@@ -24,6 +26,7 @@ import {
   setApiBaseUrl,
   streamChat,
   truncateSession,
+  updateProject,
   uploadChatAttachment,
   uploadKnowledge
 } from "./api";
@@ -33,6 +36,7 @@ import { CanvasDrawer, type CanvasArtifact } from "./components/CanvasDrawer";
 import { ApprovalModal } from "./components/ApprovalModal";
 import { CommandPalette } from "./components/CommandPalette";
 import { MemoryModal } from "./components/MemoryModal";
+import { ProjectModal } from "./components/ProjectModal";
 import { SessionStatsModal } from "./components/SessionStatsModal";
 import { TelemetryModal } from "./components/TelemetryModal";
 import { MessageItem } from "./components/MessageItem";
@@ -48,6 +52,7 @@ import type {
   ChatResponse,
   KnowledgeDocument,
   PendingConfirmation,
+  ProjectItem,
   PromptTemplate,
   SearchResult,
   SessionSummary,
@@ -134,6 +139,12 @@ export default function App() {
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [mode, setMode] = useState(() => localStorage.getItem("tracemind.mode") || "balanced");
   const [knowledge, setKnowledge] = useState<KnowledgeDocument[]>([]);
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [projectModal, setProjectModal] = useState<{
+    open: boolean;
+    mode: "create" | "memory";
+    project: ProjectItem | null;
+  }>({ open: false, mode: "create", project: null });
   const [knowledgeModalOpen, setKnowledgeModalOpen] = useState(false);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [statsModalOpen, setStatsModalOpen] = useState(false);
@@ -293,6 +304,18 @@ export default function App() {
       // RAG may be disabled
     }
   }
+
+  async function refreshProjects() {
+    try {
+      setProjects((await listProjects(apiKey)).projects);
+    } catch {
+      // projects endpoint optional
+    }
+  }
+
+  useEffect(() => {
+    void refreshProjects();
+  }, [historyVersion, apiKey]);
 
   function updateSessionMessages(
     targetSessionId: string,
@@ -828,7 +851,58 @@ export default function App() {
     localStorage.setItem("tracemind.sidebarWidth", String(sidebarWidth));
   }, [sidebarWidth]);
 
+  async function handleNewProjectSession(project: ProjectItem) {
+    setError("");
+    try {
+      const response = await createSession(apiKey, project.id);
+      const next = response.session.session_id;
+      localStorage.setItem(SESSION_ID_STORAGE_KEY, next);
+      setSessions((current) => [
+        response.session,
+        ...current.filter((item) => item.session_id !== next)
+      ]);
+      setSessionId(next);
+      setPending(null);
+      setInput("");
+      setAttachments([]);
+      if (project.collapsed) {
+        void handleToggleProjectCollapse(project);
+      }
+      void refreshProjects();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "在项目中创建会话失败");
+    }
+  }
+
+  async function handleToggleProjectCollapse(project: ProjectItem) {
+    const nextCollapsed = !project.collapsed;
+    setProjects((prev) =>
+      prev.map((p) => (p.id === project.id ? { ...p, collapsed: nextCollapsed } : p))
+    );
+    try {
+      const updated = await updateProject(project.id, { collapsed: nextCollapsed }, apiKey);
+      setProjects((prev) => prev.map((p) => (p.id === project.id ? updated : p)));
+    } catch {
+      // revert on failure
+      setProjects((prev) =>
+        prev.map((p) => (p.id === project.id ? { ...p, collapsed: project.collapsed } : p))
+      );
+    }
+  }
+
+  async function handleDeleteProject(project: ProjectItem) {
+    setError("");
+    try {
+      await deleteProject(project.id, apiKey);
+      setProjects((prev) => prev.filter((p) => p.id !== project.id));
+      await refreshSessionList();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "移除项目失败");
+    }
+  }
+
   const activeSession = sidebarSessions.find((s) => s.session_id === sessionId);
+  const activeProject = projects.find((p) => p.id === activeSession?.project_id) || null;
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
   async function handleExportJson() {
@@ -925,6 +999,7 @@ export default function App() {
         <Sidebar
           open={sidebarOpen}
           avatarSrc={AGENT_AVATAR_SRC}
+          projects={projects}
           sessions={sidebarSessions}
           activeSessionId={sessionId}
           busySessions={busyBySession}
@@ -937,6 +1012,15 @@ export default function App() {
             if (window.innerWidth <= 850) setSidebarOpen(false);
           }}
           onNewSession={() => void resetSession()}
+          onNewProject={() =>
+            setProjectModal({ open: true, mode: "create", project: null })
+          }
+          onNewProjectSession={(project) => void handleNewProjectSession(project)}
+          onToggleProjectCollapse={(project) => void handleToggleProjectCollapse(project)}
+          onOpenProjectMemory={(project) =>
+            setProjectModal({ open: true, mode: "memory", project })
+          }
+          onDeleteProject={(project) => void handleDeleteProject(project)}
           onSelectSession={selectSession}
           onRenameSession={(s, title) => void handleRenameSession(s, title)}
           onTogglePin={(s) => void handleTogglePin(s)}
@@ -986,6 +1070,19 @@ export default function App() {
               </div>
             </div>
             <div className="heading-meta">
+              {activeProject && (
+                <button
+                  type="button"
+                  className="project-header-pill"
+                  onClick={() =>
+                    setProjectModal({ open: true, mode: "memory", project: activeProject })
+                  }
+                  title={`项目目录：${activeProject.root_path}（点击查看/编辑项目共享记忆）`}
+                >
+                  <FolderOpen size={12} />
+                  <span>{activeProject.name}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="export-btn"
@@ -1146,6 +1243,20 @@ export default function App() {
         sessionId={sessionId}
         apiKey={apiKey}
         onClose={() => setStatsModalOpen(false)}
+      />
+
+      <ProjectModal
+        open={projectModal.open}
+        mode={projectModal.mode}
+        project={projectModal.project}
+        apiKey={apiKey}
+        onClose={() => setProjectModal((prev) => ({ ...prev, open: false }))}
+        onCreated={(created) => {
+          setProjects((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
+        }}
+        onMemorySaved={() => {
+          void refreshProjects();
+        }}
       />
 
       <TelemetryModal

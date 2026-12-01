@@ -7,6 +7,8 @@ import type {
   KnowledgeDocument,
   KnowledgeSearchResponse,
   MemoryItem,
+  ProjectItem,
+  ProjectMemoryResponse,
   PromptTemplate,
   RuntimeMetrics,
   SearchResponse,
@@ -216,7 +218,7 @@ export async function uploadChatAttachment(
 
 export function patchSession(
   sessionId: string,
-  payload: { title?: string; pinned?: boolean },
+  payload: { title?: string; pinned?: boolean; project_id?: string },
   apiKey: string
 ): Promise<SessionSummary> {
   return request<SessionSummary>(
@@ -430,8 +432,12 @@ export function deleteMemory(
   );
 }
 
-export function createSession(apiKey: string): Promise<SessionCreateResponse> {
-  return request<SessionCreateResponse>("/v1/sessions", apiKey, {
+export function createSession(
+  apiKey: string,
+  projectId?: string
+): Promise<SessionCreateResponse> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+  return request<SessionCreateResponse>(`/v1/sessions${qs}`, apiKey, {
     method: "POST",
     body: "{}"
   });
@@ -499,4 +505,71 @@ export function searchKnowledge(
     method: "POST",
     body: JSON.stringify({ query, top_k: topK })
   });
+}
+
+export function listProjects(apiKey: string): Promise<{ projects: ProjectItem[] }> {
+  return request<{ projects: ProjectItem[] }>("/v1/projects", apiKey);
+}
+
+export function createProject(
+  payload: {
+    name: string;
+    root_path: string;
+    description?: string;
+    create_if_missing?: boolean;
+    initial_memory?: string;
+  },
+  apiKey: string
+): Promise<ProjectItem> {
+  return request<ProjectItem>("/v1/projects", apiKey, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function updateProject(
+  projectId: string,
+  payload: { name?: string; description?: string; collapsed?: boolean },
+  apiKey: string
+): Promise<ProjectItem> {
+  return request<ProjectItem>(`/v1/projects/${encodeURIComponent(projectId)}`, apiKey, {
+    method: "PATCH",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function deleteProject(
+  projectId: string,
+  apiKey: string
+): Promise<{ deleted_project_id: string; unbound_sessions: number }> {
+  return request<{ deleted_project_id: string; unbound_sessions: number }>(
+    `/v1/projects/${encodeURIComponent(projectId)}`,
+    apiKey,
+    { method: "DELETE" }
+  );
+}
+
+export function getProjectMemory(
+  projectId: string,
+  apiKey: string
+): Promise<ProjectMemoryResponse> {
+  return request<ProjectMemoryResponse>(
+    `/v1/projects/${encodeURIComponent(projectId)}/memory`,
+    apiKey
+  );
+}
+
+export function updateProjectMemory(
+  projectId: string,
+  content: string,
+  apiKey: string
+): Promise<ProjectMemoryResponse> {
+  return request<ProjectMemoryResponse>(
+    `/v1/projects/${encodeURIComponent(projectId)}/memory`,
+    apiKey,
+    {
+      method: "PUT",
+      body: JSON.stringify({ content })
+    }
+  );
 }
