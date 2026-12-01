@@ -545,8 +545,9 @@ class SessionManager:
         *,
         title: str | None = None,
         pinned: bool | None = None,
+        project_id: str | None = None,
     ) -> dict[str, Any] | None:
-        """Update dashboard metadata fields (title, pinned) for a session."""
+        """Update dashboard metadata fields (title, pinned, project_id) for a session."""
         meta = self._store.get_session_meta(key)
         if meta is None:
             return None
@@ -559,6 +560,12 @@ class SessionManager:
                 metadata.pop("title", None)
         if pinned is not None:
             metadata["pinned"] = bool(pinned)
+        if project_id is not None:
+            clean_pid = project_id.strip()
+            if clean_pid:
+                metadata["project_id"] = clean_pid
+            else:
+                metadata.pop("project_id", None)
         updated = self._store.update_session(key, metadata=metadata)
         if key in self._cache:
             self._cache[key].metadata = metadata
@@ -646,6 +653,7 @@ class SessionManager:
                     "updated_at": str(row.get("updated_at") or ""),
                     "message_count": int(row.get("message_count", 0) or 0),
                     "pinned": bool(metadata.get("pinned", False)),
+                    "project_id": str(metadata.get("project_id") or ""),
                 }
             )
         result.sort(key=lambda item: (not item["pinned"], item["message_count"] == 0))

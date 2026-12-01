@@ -36,6 +36,15 @@ from agent.reliability.journal import (
     TASK_NEEDS_REVIEW,
 )
 from api.memory_inspector import add_memory_item, delete_memory_item, list_memory_items
+from api.projects import (
+    create_project as create_project_record,
+    delete_project as delete_project_record,
+    get_project as get_project_record,
+    list_projects as list_project_records,
+    read_project_memory,
+    update_project as update_project_record,
+    write_project_memory,
+)
 from api.models import (
     ChatAttachment,
     ChatRequest,
@@ -50,6 +59,12 @@ from api.models import (
     OperationDecideRequest,
     OperationDecisionRequest,
     PendingConfirmation,
+    ProjectCreateRequest,
+    ProjectItem,
+    ProjectListResponse,
+    ProjectMemoryResponse,
+    ProjectMemoryUpdateRequest,
+    ProjectUpdateRequest,
     PromptTemplateCreateRequest,
     PromptTemplateItem,
     PromptTemplateListResponse,
@@ -209,15 +224,16 @@ def _knowledge_document(document: Any) -> KnowledgeDocument:
 
 
 def _dashboard_sessions(manager: Any) -> list[dict[str, Any]]:
-    """Return dashboard sessions while exposing at most one blank session."""
+    """Return dashboard sessions while exposing at most one blank session per project."""
     sessions = manager.list_dashboard_sessions(channel="api", limit=200)
     result: list[dict[str, Any]] = []
-    blank_seen = False
+    blank_seen_by_project: set[str] = set()
     for item in sessions:
         if int(item.get("message_count", 0) or 0) == 0:
-            if blank_seen:
+            pid = str(item.get("project_id") or "")
+            if pid in blank_seen_by_project:
                 continue
-            blank_seen = True
+            blank_seen_by_project.add(pid)
         result.append(item)
     return result
 
@@ -552,6 +568,176 @@ def create_app(
         if not delete_memory_item(Path(workspace), item_id):
             raise HTTPException(status_code=404, detail="Memory item not found")
         return {"deleted_memory_id": item_id}
+
+    def _project_to_item(workspace: Path, rec: Any, counts: dict[str, int]) -> ProjectItem:
+        try:
+            _r, _p, content = read_project_memory(workspace, rec.id)
+            mem_chars = len(content.strip())
+        except KeyError:
+            mem_chars = 0
+        return ProjectItem(
+            id=rec.id,
+            name=rec.name,
+            root_path=rec.root_path,
+            description=rec.description,
+            collapsed=rec.collapsed,
+            session_count=counts.get(rec.id, 0),
+            memory_chars=mem_chars,
+            created_at=rec.created_at,
+            updated_at=rec.updated_at,
+        )
+
+    def _project_session_counts(request: Request) -> dict[str, int]:
+        manager = getattr(request.app.state.runtime, "session_manager", None)
+        if manager is None or not hasattr(manager, "list_dashboard_sessions"):
+            return {}
+        counts: dict[str, int] = {}
+        for item in _dashboard_sessions(manager):
+            pid = str(item.get("project_id") or "")
+            if pid:
+                counts[pid] = counts.get(pid, 0) + 1
+        return counts
+
+    @application.get(
+        "/v1/projects",
+        response_model=ProjectListResponse,
+        tags=["projects"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def list_projects_endpoint(request: Request) -> ProjectListResponse:
+        workspace = Path(request.app.state.runtime.workspace)
+        counts = _project_session_counts(request)
+        items = [
+            _project_to_item(workspace, rec, counts)
+            for rec in list_project_records(workspace)
+        ]
+        return ProjectListResponse(projects=items)
+
+    @application.post(
+        "/v1/projects",
+        response_model=ProjectItem,
+        status_code=status.HTTP_201_CREATED,
+        tags=["projects"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def create_project_endpoint(
+        payload: ProjectCreateRequest,
+        request: Request,
+    ) -> ProjectItem:
+        workspace = Path(request.app.state.runtime.workspace)
+        try:
+            rec = create_project_record(
+                workspace,
+                name=payload.name,
+                root_path=payload.root_path,
+                description=payload.description,
+                create_if_missing=payload.create_if_missing,
+                initial_memory=payload.initial_memory,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _project_to_item(workspace, rec, _project_session_counts(request))
+
+    @application.patch(
+        "/v1/projects/{project_id}",
+        response_model=ProjectItem,
+        tags=["projects"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def update_project_endpoint(
+        project_id: str,
+        payload: ProjectUpdateRequest,
+        request: Request,
+    ) -> ProjectItem:
+        workspace = Path(request.app.state.runtime.workspace)
+        try:
+            rec = update_project_record(
+                workspace,
+                project_id,
+                name=payload.name,
+                description=payload.description,
+                collapsed=payload.collapsed,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if rec is None:
+            raise HTTPException(status_code=404, detail="项目工作区不存在")
+        return _project_to_item(workspace, rec, _project_session_counts(request))
+
+    @application.delete(
+        "/v1/projects/{project_id}",
+        tags=["projects"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def delete_project_endpoint(
+        project_id: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        workspace = Path(request.app.state.runtime.workspace)
+        if not delete_project_record(workspace, project_id):
+            raise HTTPException(status_code=404, detail="项目工作区不存在")
+        manager = getattr(request.app.state.runtime, "session_manager", None)
+        unbound = 0
+        if manager is not None and hasattr(manager, "list_dashboard_sessions"):
+            for item in manager.list_dashboard_sessions(channel="api", limit=200):
+                if str(item.get("project_id") or "") == project_id:
+                    manager.update_session_metadata(
+                        f"api:{item['session_id']}",
+                        project_id="",
+                    )
+                    unbound += 1
+        return {"deleted_project_id": project_id, "unbound_sessions": unbound}
+
+    @application.get(
+        "/v1/projects/{project_id}/memory",
+        response_model=ProjectMemoryResponse,
+        tags=["projects"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def get_project_memory_endpoint(
+        project_id: str,
+        request: Request,
+    ) -> ProjectMemoryResponse:
+        workspace = Path(request.app.state.runtime.workspace)
+        try:
+            rec, mem_path, content = read_project_memory(workspace, project_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="项目工作区不存在")
+        return ProjectMemoryResponse(
+            project_id=rec.id,
+            name=rec.name,
+            root_path=rec.root_path,
+            memory_path=str(mem_path),
+            content=content,
+        )
+
+    @application.put(
+        "/v1/projects/{project_id}/memory",
+        response_model=ProjectMemoryResponse,
+        tags=["projects"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def update_project_memory_endpoint(
+        project_id: str,
+        payload: ProjectMemoryUpdateRequest,
+        request: Request,
+    ) -> ProjectMemoryResponse:
+        workspace = Path(request.app.state.runtime.workspace)
+        try:
+            rec, mem_path, content = write_project_memory(
+                workspace,
+                project_id,
+                payload.content,
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="项目工作区不存在")
+        return ProjectMemoryResponse(
+            project_id=rec.id,
+            name=rec.name,
+            root_path=rec.root_path,
+            memory_path=str(mem_path),
+            content=content,
+        )
 
     @application.get("/ready", tags=["system"])
     async def ready(request: Request) -> dict[str, Any]:
@@ -963,7 +1149,10 @@ def create_app(
         tags=["chat"],
         dependencies=[Depends(verify_api_key)],
     )
-    async def create_session(request: Request) -> SessionCreateResponse:
+    async def create_session(
+        request: Request,
+        project_id: str | None = Query(default=None, max_length=64),
+    ) -> SessionCreateResponse:
         manager = getattr(request.app.state.runtime, "session_manager", None)
         if manager is None:
             raise HTTPException(
@@ -971,28 +1160,35 @@ def create_app(
                 detail="Session store is unavailable",
             )
 
-        # An empty session is already a usable new conversation. Reuse it
-        # instead of creating another blank row on every click or from
-        # multiple browser tabs.
+        clean_pid = (project_id or "").strip()
+        if clean_pid:
+            workspace = Path(request.app.state.runtime.workspace)
+            if get_project_record(workspace, clean_pid) is None:
+                raise HTTPException(status_code=404, detail="项目工作区不存在")
+
+        # An empty session in the same project bucket is already usable.
         existing_empty = next(
             (
                 item
                 for item in _dashboard_sessions(manager)
                 if int(item.get("message_count", 0) or 0) == 0
+                and str(item.get("project_id") or "") == clean_pid
             ),
             None,
         )
         if existing_empty is not None:
             return SessionCreateResponse(session=SessionSummary(**existing_empty))
 
-        # UUID4 already makes collisions vanishingly unlikely; the SQLite
-        # primary key remains the authoritative uniqueness check.
+        meta: dict[str, Any] = {"source": "dashboard"}
+        if clean_pid:
+            meta["project_id"] = clean_pid
+
         for _ in range(5):
             session_id = f"web-{uuid.uuid4()}"
             try:
                 session = manager.create_session(
                     f"api:{session_id}",
-                    metadata={"source": "dashboard"},
+                    metadata=meta,
                 )
             except ValueError:
                 continue
@@ -1004,6 +1200,7 @@ def create_app(
                     created_at=session.created_at.isoformat(),
                     updated_at=session.updated_at.isoformat(),
                     message_count=0,
+                    project_id=clean_pid,
                 )
             )
         raise HTTPException(
@@ -1080,6 +1277,7 @@ def create_app(
             session_key,
             title=payload.title,
             pinned=payload.pinned,
+            project_id=payload.project_id,
         )
         matched = next(
             (

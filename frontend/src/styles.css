@@ -2753,3 +2753,244 @@ button {
   color: var(--muted);
   font-size: 11.5px;
 }
+
+/* Project Workspaces & Collapsible Tree */
+.project-section {
+  margin-bottom: 12px;
+}
+
+.project-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 6px;
+}
+
+.project-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.project-add-btn:hover {
+  color: var(--text);
+  border-color: var(--forest);
+}
+
+.project-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.project-node {
+  border-radius: 10px;
+}
+
+.project-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 9px;
+  transition: background 0.15s ease;
+}
+
+.project-header:hover {
+  background: var(--surface-alt, rgba(127, 127, 127, 0.08));
+}
+
+.project-folder-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  padding: 2px 0;
+}
+
+.project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-count {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--line-soft);
+}
+
+.project-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.project-header:hover .project-actions,
+.project-header:focus-within .project-actions {
+  opacity: 1;
+}
+
+.project-actions button {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.project-actions button:hover {
+  background: var(--line-soft);
+  color: var(--text);
+}
+
+.project-actions button.danger:hover {
+  color: var(--danger);
+}
+
+.project-children {
+  margin-left: 12px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.project-empty-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  margin: 2px 0 4px;
+}
+
+.project-empty-cta:hover {
+  color: var(--text);
+  border-color: var(--forest);
+}
+
+.project-form {
+  padding: 16px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.project-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.project-field input,
+.project-field textarea,
+.project-memory-editor {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.project-memory-editor {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.project-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.project-memory-hint {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.project-memory-hint code {
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.project-saved-tip {
+  font-size: 12px;
+  color: var(--forest);
+  font-weight: 500;
+}
+
+.project-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.project-header-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.project-header-pill:hover {
+  border-color: var(--forest);
+}

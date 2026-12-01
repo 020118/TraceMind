@@ -342,6 +342,7 @@ class AgentLoop:
 
         memory_block = await self._load_memory_context(message.content)
         session = self.session_manager.get_or_create(message.session_key)
+        project_memory_block = self._load_project_memory_context(session)
         system_parts = [
             self._llm_config.system_prompt.strip(),
             *_DEFAULT_SYSTEM_RULES,
@@ -351,7 +352,7 @@ class AgentLoop:
                 message.session_key,
                 current_message=message.content,
                 fixed_context="\n".join(
-                    [part for part in [*system_parts, memory_block] if part]
+                    [part for part in [*system_parts, project_memory_block, memory_block] if part]
                 ),
             )
             summary_block = self._summary_service.get_prompt_context(
@@ -367,7 +368,9 @@ class AgentLoop:
                 max_messages=max(2, self._memory_config.window)
             )
         context_block = "\n\n".join(
-            block for block in (summary_block, memory_block) if block
+            block
+            for block in (summary_block, project_memory_block, memory_block)
+            if block
         )
 
         before_turn = await self._lifecycle.run_before_turn(message, context_block)
@@ -1316,6 +1319,18 @@ class AgentLoop:
         if self._summary_service is not None:
             self._summary_service.schedule(message.session_key)
         return outbound
+
+    def _load_project_memory_context(self, session: Any) -> str:
+        project_id = str((getattr(session, "metadata", None) or {}).get("project_id") or "").strip()
+        if not project_id:
+            return ""
+        try:
+            from api.projects import build_project_memory_prompt
+
+            return build_project_memory_prompt(self.workspace, project_id)
+        except Exception:
+            logger.exception("Project shared memory load failed project_id=%s", project_id)
+            return ""
 
     async def _load_memory_context(self, query: str) -> str:
         if self.memory_service is None:

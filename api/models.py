@@ -86,11 +86,13 @@ class SessionSummary(BaseModel):
     updated_at: str
     message_count: int = 0
     pinned: bool = False
+    project_id: str = ""
 
 
 class SessionUpdateRequest(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     pinned: bool | None = None
+    project_id: str | None = Field(default=None, max_length=64)
 
 
 class SessionTruncateRequest(BaseModel):
@@ -297,6 +299,48 @@ class MemoryItem(BaseModel):
 class MemoryCreateRequest(BaseModel):
     content: str = Field(min_length=1, max_length=500)
     layer: str = Field(default="memory", pattern="^(memory|pending)$")
+
+
+class ProjectItem(BaseModel):
+    id: str
+    name: str
+    root_path: str
+    description: str = ""
+    collapsed: bool = False
+    session_count: int = 0
+    memory_chars: int = 0
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class ProjectCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    root_path: str = Field(default="", max_length=400)
+    description: str = Field(default="", max_length=300)
+    create_if_missing: bool = True
+    initial_memory: str = Field(default="", max_length=20000)
+
+
+class ProjectUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=300)
+    collapsed: bool | None = None
+
+
+class ProjectListResponse(BaseModel):
+    projects: list[ProjectItem] = Field(default_factory=list)
+
+
+class ProjectMemoryResponse(BaseModel):
+    project_id: str
+    name: str
+    root_path: str
+    memory_path: str
+    content: str = ""
+
+
+class ProjectMemoryUpdateRequest(BaseModel):
+    content: str = Field(max_length=50000)
 
 
 class MemoryListResponse(BaseModel):

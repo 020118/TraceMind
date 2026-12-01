@@ -93,6 +93,27 @@ export interface SessionSummary {
   updated_at: string;
   message_count: number;
   pinned?: boolean;
+  project_id?: string;
+}
+
+export interface ProjectItem {
+  id: string;
+  name: string;
+  root_path: string;
+  description: string;
+  collapsed: boolean;
+  session_count: number;
+  memory_chars: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectMemoryResponse {
+  project_id: string;
+  name: string;
+  root_path: string;
+  memory_path: string;
+  content: string;
 }
 
 export interface SessionListResponse {
