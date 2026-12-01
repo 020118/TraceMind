@@ -349,7 +349,9 @@ class RAGService:
         keyword_ranking: list[RankedCandidate] = []
         for candidate in candidates.values():
             candidate.keyword_score = _keyword_similarity(
-                query, f"{candidate.chunk.heading} {candidate.chunk.text}"
+                query,
+                f"{candidate.chunk.heading} {candidate.chunk.text}",
+                heading=f"{candidate.document.title} {candidate.chunk.heading}",
             )
             if candidate.keyword_score > 0:
                 keyword_ranking.append(candidate)
@@ -711,9 +713,24 @@ def _recall_at_k(
     return round(len(set(exact_ids) & approximate_ids) / len(exact_ids), 6)
 
 
+_CAMEL_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
 def _tokens(text: str) -> set[str]:
-    lowered = (text or "").lower()
-    tokens = {match.group(0) for match in _LATIN_RE.finditer(lowered)}
+    raw = text or ""
+    tokens: set[str] = set()
+    for match in _LATIN_RE.finditer(raw):
+        word = match.group(0)
+        low = word.lower()
+        tokens.add(low)
+        # Split snake_case and camelCase/PascalCase code identifiers into sub-tokens
+        # so natural-language queries ("circuit breaker", "api key") match code symbols.
+        if "_" in word or any(ch.isupper() for ch in word):
+            expanded = _CAMEL_BOUNDARY_RE.sub(" ", word).replace("_", " ")
+            for part in expanded.lower().split():
+                if len(part) >= 2:
+                    tokens.add(part)
+    lowered = raw.lower()
     for run in _CJK_RE.findall(lowered):
         if len(run) == 1:
             tokens.add(run)
@@ -832,7 +849,12 @@ def _hit_rate(hits: int, misses: int) -> float | None:
     return round(hits / total, 4) if total else None
 
 
-def _keyword_similarity(query: str, candidate: str) -> float:
+def _keyword_similarity(
+    query: str,
+    candidate: str,
+    *,
+    heading: str = "",
+) -> float:
     query_tokens = _tokens(query)
     candidate_tokens = _tokens(candidate)
     if not query_tokens or not candidate_tokens:
@@ -841,6 +863,11 @@ def _keyword_similarity(query: str, candidate: str) -> float:
     if not overlap:
         return 0.0
     score = overlap / math.sqrt(len(query_tokens) * len(candidate_tokens))
+    if heading:
+        heading_tokens = _tokens(heading)
+        if heading_tokens:
+            heading_ratio = len(query_tokens & heading_tokens) / len(query_tokens)
+            score += 0.18 * heading_ratio
     normalized_query = re.sub(r"\s+", "", query.lower())
     normalized_candidate = re.sub(r"\s+", "", candidate.lower())
     if normalized_query in normalized_candidate:
