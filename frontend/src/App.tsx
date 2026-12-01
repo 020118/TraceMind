@@ -415,6 +415,14 @@ export default function App() {
             ),
             streamStatus: `${toolLabel(completedTrace.name)}：${statusLabel(completedTrace.status)}`
           }));
+        } else if (event.type === "ping") {
+          const secs = ((event.elapsed_ms || 0) / 1000).toFixed(0);
+          patchAssistant((m) => ({
+            ...m,
+            streamStatus: m.streamStatus
+              ? `${m.streamStatus.replace(/\s*·\s*\d+s$/, "")} · ${secs}s`
+              : `正在处理 · ${secs}s`
+          }));
         } else if (event.type === "turn_finished" && event.response) {
           const response = event.response;
           finished = true;
