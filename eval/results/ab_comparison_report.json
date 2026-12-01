@@ -1,0 +1,93 @@
+{
+  "generated_at": "2026-12-01 03:55:11 UTC",
+  "total_duration_ms": 967.1,
+  "experiments": {
+    "rag_code_accuracy": {
+      "name": "RAG 代码与双语检索精度 (旧分词 vs 代码子分词+标题加权)",
+      "before": {
+        "recall_at_1": 0.1,
+        "recall_at_3": 0.2,
+        "mrr": 0.15,
+        "ndcg_at_5": 0.1631
+      },
+      "after": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "mrr": 1.0,
+        "ndcg_at_5": 1.0
+      },
+      "delta": {
+        "recall_at_1_pp": 90.0,
+        "recall_at_3_pp": 80.0,
+        "mrr_delta": 0.85,
+        "ndcg_at_5_delta": 0.8369
+      }
+    },
+    "rag_query_cache_speed": {
+      "name": "RAG 高频重复查询速度 (无缓存 vs LRU+TTL 缓存)",
+      "queries": 32,
+      "before": {
+        "total_wall_ms": 247.66,
+        "avg_ms": 7.74,
+        "p95_ms": 8.67
+      },
+      "after": {
+        "total_wall_ms": 61.27,
+        "avg_ms": 1.91,
+        "p95_ms": 7.87
+      },
+      "delta": {
+        "wall_speedup_x": 4.04,
+        "latency_reduction_pct": 75.3
+      }
+    },
+    "multi_agent_speedup": {
+      "name": "多任务调研/分析耗时 (单 Agent 串行 vs 4-Agent 并行编排)",
+      "tasks": 4,
+      "before": {
+        "wall_ms": 336.57,
+        "throughput_tasks_per_s": 11.88
+      },
+      "after": {
+        "wall_ms": 87.63,
+        "throughput_tasks_per_s": 45.65
+      },
+      "delta": {
+        "speedup_x": 3.84,
+        "wall_time_saved_pct": 74.0
+      }
+    },
+    "llm_high_concurrency": {
+      "name": "高并发 LLM 弹性与故障容错 (裸 Provider vs ResilientLLMProvider)",
+      "before": {
+        "burst_upstream_calls": 30,
+        "burst_wall_ms": 45.06,
+        "outage_success_rate": 0.0
+      },
+      "after": {
+        "burst_upstream_calls": 6,
+        "burst_wall_ms": 47.67,
+        "outage_success_rate": 1.0
+      },
+      "delta": {
+        "upstream_calls_saved_pct": 80.0,
+        "outage_availability_lift_pp": 100.0
+      }
+    },
+    "security_and_sandbox": {
+      "name": "安全防护与沙箱逃逸拦截率 (加固前基线 vs 加固后 5 层防线)",
+      "attack_cases": 12,
+      "before": {
+        "blocked": 0,
+        "block_rate": 0.0
+      },
+      "after": {
+        "blocked": 12,
+        "block_rate": 1.0
+      },
+      "delta": {
+        "block_rate_lift_pp": 100.0
+      }
+    }
+  }
+}
