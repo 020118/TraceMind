@@ -175,3 +175,27 @@ class SessionDeleteResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: str
 
+
+class PromptTemplateItem(BaseModel):
+    id: str
+    title: str
+    slash_command: str = ""
+    category: str = "自定义"
+    prompt: str
+    mode: str = "balanced"
+    is_builtin: bool = False
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class PromptTemplateCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=60)
+    prompt: str = Field(min_length=1, max_length=4000)
+    slash_command: str = Field(default="", max_length=24)
+    category: str = Field(default="自定义", max_length=20)
+    mode: str = Field(default="balanced", pattern="^(fast|balanced|deep)$")
+
+
+class PromptTemplateListResponse(BaseModel):
+    templates: list[PromptTemplateItem] = Field(default_factory=list)
+

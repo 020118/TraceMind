@@ -3,6 +3,7 @@ import type {
   ChatResponse,
   ChatStreamEvent,
   KnowledgeDocument,
+  PromptTemplate,
   SearchResponse,
   SessionCreateResponse,
   SessionDeleteResponse,
@@ -290,6 +291,37 @@ export function listSessions(apiKey: string): Promise<SessionListResponse> {
 
 export function getUsage(apiKey: string): Promise<UsageSummary> {
   return request<UsageSummary>("/v1/usage", apiKey);
+}
+
+export function listTemplates(apiKey: string): Promise<{ templates: PromptTemplate[] }> {
+  return request<{ templates: PromptTemplate[] }>("/v1/templates", apiKey);
+}
+
+export function createTemplate(
+  payload: {
+    title: string;
+    prompt: string;
+    slash_command?: string;
+    category?: string;
+    mode?: "fast" | "balanced" | "deep";
+  },
+  apiKey: string
+): Promise<PromptTemplate> {
+  return request<PromptTemplate>("/v1/templates", apiKey, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function deleteTemplate(
+  templateId: string,
+  apiKey: string
+): Promise<{ deleted_template_id: string }> {
+  return request<{ deleted_template_id: string }>(
+    `/v1/templates/${encodeURIComponent(templateId)}`,
+    apiKey,
+    { method: "DELETE" }
+  );
 }
 
 export function createSession(apiKey: string): Promise<SessionCreateResponse> {

@@ -152,6 +152,18 @@ export interface SearchResponse {
   total: number;
 }
 
+export interface PromptTemplate {
+  id: string;
+  title: string;
+  slash_command: string;
+  category: string;
+  prompt: string;
+  mode: "fast" | "balanced" | "deep";
+  is_builtin: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ChatMessage extends SessionMessage {
   id: string;
   elapsedMs?: number;
