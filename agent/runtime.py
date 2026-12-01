@@ -19,6 +19,7 @@ from agent.core.events import AfterSendEvent
 from agent.lifecycle.manager import LifecycleManager
 from agent.lifecycle.types import AfterTurnCtx, BeforeTurnCtx
 from agent.llm.client import LLMClient
+from agent.llm.resilience import ResilientLLMProvider
 from agent.looping.core import AgentLoop
 from agent.looping.ports import (
     AgentLoopConfig,
@@ -152,6 +153,7 @@ class AgentRuntime:
         self.reliability_store: ReliabilityStore | None = None
 
         self.llm: LLMClient | None = None
+        self.llm_resilience: ResilientLLMProvider | None = None
         self.agent_loop: AgentLoop | None = None
         self.session_manager: SessionManager | None = None
         self.memory_service: MemoryServiceV2 | None = None
@@ -221,25 +223,35 @@ class AgentRuntime:
                 model=main_cfg.model,
             )
             self.session_manager = SessionManager(self.workspace)
-            loop_provider = LLMProvider(self.llm)
+            raw_loop_provider = LLMProvider(self.llm)
+            light_provider = self._build_light_provider(raw_loop_provider)
+            fallback_model = (
+                self.config.llm.fast.model
+                if self.config.llm.fast is not None
+                else main_cfg.model
+            )
+            max_llm_concurrency = max(
+                1, int(os.environ.get("AGENT_LLM_MAX_CONCURRENCY", "12") or "12")
+            )
+            loop_provider = ResilientLLMProvider(
+                raw_loop_provider,
+                fallback=light_provider if light_provider is not raw_loop_provider else None,
+                fallback_model=fallback_model,
+                max_concurrency=max_llm_concurrency,
+            )
+            self.llm_resilience = loop_provider
             register_code_review_tool(
                 self.tools,
                 self.workspace,
                 loop_provider,
                 model=main_cfg.model,
             )
-            light_provider = self._build_light_provider(loop_provider)
-            light_model = (
-                self.config.llm.fast.model
-                if self.config.llm.fast is not None
-                else main_cfg.model
-            )
             register_multi_agent_tools(
                 self.tools,
                 provider=loop_provider,
                 default_model=main_cfg.model,
                 light_provider=light_provider,
-                light_model=light_model,
+                light_model=fallback_model,
             )
             vl_provider = self._build_vl_provider()
             vl_cfg = self.config.llm.vl
