@@ -5,6 +5,7 @@ import type {
   ChatResponse,
   ChatStreamEvent,
   KnowledgeDocument,
+  KnowledgeSearchResponse,
   MemoryItem,
   PromptTemplate,
   RuntimeMetrics,
@@ -455,4 +456,15 @@ export function decideOperation(
       })
     }
   );
+}
+
+export function searchKnowledge(
+  query: string,
+  topK: number,
+  apiKey: string
+): Promise<KnowledgeSearchResponse> {
+  return request<KnowledgeSearchResponse>("/v1/knowledge/search", apiKey, {
+    method: "POST",
+    body: JSON.stringify({ query, top_k: topK })
+  });
 }

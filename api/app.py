@@ -41,6 +41,9 @@ from api.models import (
     ChatRequest,
     ChatResponse,
     HealthResponse,
+    KnowledgeSearchHit,
+    KnowledgeSearchRequest,
+    KnowledgeSearchResponse,
     MemoryCreateRequest,
     MemoryItem,
     MemoryListResponse,
@@ -652,6 +655,47 @@ def create_app(
         if not service.delete_document(document_id):
             raise HTTPException(status_code=404, detail="知识库文档不存在")
         return {"deleted_document_id": document_id}
+
+    @application.post(
+        "/v1/knowledge/search",
+        response_model=KnowledgeSearchResponse,
+        tags=["rag"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def search_knowledge(
+        payload: KnowledgeSearchRequest,
+        request: Request,
+    ) -> KnowledgeSearchResponse:
+        service = getattr(request.app.state.runtime, "rag_service", None)
+        if service is None or not hasattr(service, "search"):
+            raise HTTPException(status_code=503, detail="RAG service is unavailable")
+        query = payload.query.strip()
+        if not query:
+            raise HTTPException(status_code=400, detail="检索关键词不能为空")
+        started = time.perf_counter()
+        raw_hits = await service.search(query, top_k=payload.top_k)
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        hits = [
+            KnowledgeSearchHit(
+                chunk_id=str(getattr(hit.chunk, "id", "")),
+                document_id=str(getattr(hit.document, "id", "")),
+                title=str(getattr(hit.document, "title", "")),
+                source_path=str(getattr(hit.document, "source_path", "")),
+                heading=str(getattr(hit.chunk, "heading", "") or ""),
+                text=str(getattr(hit.chunk, "text", "")),
+                score=round(float(getattr(hit, "score", 0.0)), 4),
+                semantic_score=round(float(getattr(hit, "semantic_score", 0.0)), 4),
+                keyword_score=round(float(getattr(hit, "keyword_score", 0.0)), 4),
+                citation=str(getattr(hit, "citation", "")),
+            )
+            for hit in raw_hits
+        ]
+        return KnowledgeSearchResponse(
+            query=query,
+            total=len(hits),
+            latency_ms=elapsed_ms,
+            hits=hits,
+        )
 
     @application.get(
         "/v1/search",
