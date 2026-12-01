@@ -12,7 +12,9 @@ import type {
   SearchResponse,
   SessionCreateResponse,
   SessionDeleteResponse,
+  SessionExportBundle,
   SessionHistoryResponse,
+  SessionImportResponse,
   SessionListResponse,
   SessionSummary,
   SessionTruncateResponse,
@@ -254,6 +256,26 @@ export function forkSession(
       body: JSON.stringify({ up_to_seq: upToSeq ?? null })
     }
   );
+}
+
+export function exportSessionJson(
+  sessionId: string,
+  apiKey: string
+): Promise<SessionExportBundle> {
+  return request<SessionExportBundle>(
+    `/v1/sessions/${encodeURIComponent(sessionId)}/export`,
+    apiKey
+  );
+}
+
+export function importSessionJson(
+  payload: { title?: string; messages: SessionExportBundle["messages"] },
+  apiKey: string
+): Promise<SessionImportResponse> {
+  return request<SessionImportResponse>("/v1/sessions/import", apiKey, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
 }
 
 export function interruptSession(sessionId: string, apiKey: string): Promise<{ status: string; message: string }> {

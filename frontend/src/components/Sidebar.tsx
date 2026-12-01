@@ -13,6 +13,7 @@ import {
   Settings,
   Sun,
   Trash2,
+  Upload,
   X
 } from "lucide-react";
 import type { SearchResult, SessionSummary } from "../types";
@@ -53,6 +54,7 @@ interface SidebarProps {
   onOpenMemory: () => void;
   onOpenTelemetry: () => void;
   onOpenSettings: () => void;
+  onImportSession: (file: File | undefined) => void;
   onToggleTheme: () => void;
 }
 
@@ -78,6 +80,7 @@ export function Sidebar({
   onOpenMemory,
   onOpenTelemetry,
   onOpenSettings,
+  onImportSession,
   onToggleTheme
 }: SidebarProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -288,6 +291,19 @@ export function Sidebar({
             <Activity size={15} />
             <span>性能与评测</span>
           </button>
+          <label className="rail-action-btn" style={{ cursor: "pointer" }}>
+            <Upload size={15} />
+            <span>导入会话 JSON</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              style={{ display: "none" }}
+              onChange={(event) => {
+                onImportSession(event.target.files?.[0]);
+                event.currentTarget.value = "";
+              }}
+            />
+          </label>
           <button type="button" className="rail-action-btn" onClick={onOpenSettings}>
             <Settings size={15} />
             <span>设置与用量</span>

@@ -260,6 +260,27 @@ export interface KnowledgeSearchResponse {
   hits: KnowledgeSearchHit[];
 }
 
+export interface SessionExportMessage {
+  role: "user" | "assistant";
+  content: string;
+  reasoning?: string;
+  timestamp?: string;
+  tool_trace?: Record<string, unknown>[];
+}
+
+export interface SessionExportBundle {
+  version: number;
+  session_id: string;
+  title: string;
+  exported_at: string;
+  messages: SessionExportMessage[];
+}
+
+export interface SessionImportResponse {
+  session: SessionSummary;
+  imported_messages: number;
+}
+
 export interface ChatMessage extends SessionMessage {
   id: string;
   elapsedMs?: number;

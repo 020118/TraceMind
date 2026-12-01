@@ -8,10 +8,12 @@ import {
   deleteKnowledge,
   deleteSession,
   deleteTemplate,
+  exportSessionJson,
   forkSession,
   getApiBaseUrl,
   getHistory,
   getUsage,
+  importSessionJson,
   interruptSession,
   listKnowledge,
   listSessions,
@@ -827,6 +829,67 @@ export default function App() {
   const activeSession = sidebarSessions.find((s) => s.session_id === sessionId);
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
+  async function handleExportJson() {
+    if (messages.length === 0) return;
+    try {
+      const bundle = await exportSessionJson(sessionId, apiKey);
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+        type: "application/json;charset=utf-8"
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      const safeTitle = (bundle.title || sessionId).replace(/[\\/:*?"<>|]/g, "_").slice(0, 60);
+      anchor.href = url;
+      anchor.download = `${safeTitle}.tracemind.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "导出 JSON 失败");
+    }
+  }
+
+  async function handleImportSession(file: File | undefined) {
+    if (!file) return;
+    setError("");
+    try {
+      const rawText = await file.text();
+      const parsed = JSON.parse(rawText) as {
+        title?: string;
+        messages?: Array<{
+          role?: string;
+          content?: string;
+          reasoning?: string;
+          timestamp?: string;
+          tool_trace?: Record<string, unknown>[];
+        }>;
+      };
+      const validMessages = (parsed.messages || [])
+        .filter((m) => m && (m.role === "user" || m.role === "assistant"))
+        .map((m) => ({
+          role: m.role as "user" | "assistant",
+          content: String(m.content || ""),
+          reasoning: m.reasoning ? String(m.reasoning) : "",
+          timestamp: m.timestamp ? String(m.timestamp) : "",
+          tool_trace: Array.isArray(m.tool_trace) ? m.tool_trace : []
+        }));
+      if (validMessages.length === 0) {
+        setError("JSON 文件中没有可导入的对话消息");
+        return;
+      }
+      const imported = await importSessionJson(
+        {
+          title: parsed.title || file.name.replace(/\.json$/i, ""),
+          messages: validMessages
+        },
+        apiKey
+      );
+      await refreshSessionList();
+      selectSession(imported.session.session_id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "导入会话 JSON 失败");
+    }
+  }
+
   function handleExportMarkdown() {
     if (messages.length === 0) return;
     const title = activeSession?.title || "TraceMind 对话记录";
@@ -881,6 +944,7 @@ export default function App() {
           onOpenMemory={() => setMemoryModalOpen(true)}
           onOpenTelemetry={() => setTelemetryModalOpen(true)}
           onOpenSettings={() => setSettingsModalOpen(true)}
+          onImportSession={(file) => void handleImportSession(file)}
           onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         />
 
@@ -930,15 +994,25 @@ export default function App() {
                 <span>⌘K</span>
               </button>
               {messages.length > 0 && (
-                <button
-                  type="button"
-                  className="export-btn"
-                  onClick={handleExportMarkdown}
-                  title="导出对话为 Markdown"
-                >
-                  <Download size={13} />
-                  <span>导出</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="export-btn"
+                    onClick={handleExportMarkdown}
+                    title="导出对话为 Markdown"
+                  >
+                    <Download size={13} />
+                    <span>导出</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="export-btn"
+                    onClick={() => void handleExportJson()}
+                    title="导出完整会话备份 (JSON)"
+                  >
+                    <span>JSON</span>
+                  </button>
+                </>
               )}
               <span className="message-count">{messages.length} 条消息</span>
               <div className={`service-pill ${serviceStatus}`}>

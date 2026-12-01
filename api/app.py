@@ -55,9 +55,13 @@ from api.models import (
     PromptTemplateListResponse,
     SessionCreateResponse,
     SessionDeleteResponse,
+    SessionExportBundle,
+    SessionExportMessage,
     SessionForkRequest,
     SessionForkResponse,
     SessionHistoryResponse,
+    SessionImportRequest,
+    SessionImportResponse,
     SessionListResponse,
     SessionMessage,
     SessionSummary,
@@ -1163,6 +1167,122 @@ def create_app(
         return SessionForkResponse(
             session=summary,
             copied_messages=len(forked.messages),
+        )
+
+    @application.get(
+        "/v1/sessions/{session_id}/export",
+        response_model=SessionExportBundle,
+        tags=["chat"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def export_session_endpoint(
+        session_id: str,
+        request: Request,
+    ) -> SessionExportBundle:
+        """Export a session as a portable JSON bundle."""
+        manager = getattr(request.app.state.runtime, "session_manager", None)
+        if manager is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Session store is unavailable",
+            )
+        key = f"api:{session_id}"
+        session = manager.get_existing(key) if hasattr(manager, "get_existing") else None
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        exported_msgs: list[SessionExportMessage] = []
+        for msg in session.messages:
+            role = str(msg.get("role", ""))
+            if role not in {"user", "assistant"}:
+                continue
+            content = msg.get("content")
+            if isinstance(content, list):
+                text_parts = [
+                    str(part.get("text", ""))
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                ]
+                content_str = "\n".join(p for p in text_parts if p)
+            else:
+                content_str = str(content or "")
+            raw_trace = msg.get("tool_trace")
+            trace_list = raw_trace if isinstance(raw_trace, list) else []
+            exported_msgs.append(
+                SessionExportMessage(
+                    role=role,
+                    content=content_str,
+                    reasoning=str(msg.get("reasoning_content") or msg.get("reasoning") or ""),
+                    timestamp=str(msg.get("timestamp") or ""),
+                    tool_trace=[item for item in trace_list if isinstance(item, dict)],
+                )
+            )
+
+        from datetime import datetime, timezone
+
+        title = str((session.metadata or {}).get("title") or "新会话")
+        return SessionExportBundle(
+            version=1,
+            session_id=session_id,
+            title=title,
+            exported_at=datetime.now(timezone.utc).isoformat(),
+            messages=exported_msgs,
+        )
+
+    @application.post(
+        "/v1/sessions/import",
+        response_model=SessionImportResponse,
+        tags=["chat"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def import_session_endpoint(
+        payload: SessionImportRequest,
+        request: Request,
+    ) -> SessionImportResponse:
+        """Import a previously exported JSON bundle into a new session."""
+        manager = getattr(request.app.state.runtime, "session_manager", None)
+        if manager is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Session store is unavailable",
+            )
+        new_session_id = f"session-{uuid.uuid4().hex[:12]}"
+        new_key = f"api:{new_session_id}"
+        session = manager.get_or_create(new_key)
+        clean_title = (payload.title or "").strip() or "导入的会话"
+        session.metadata["title"] = clean_title
+        session.metadata["imported"] = True
+        for item in payload.messages:
+            extra: dict[str, Any] = {}
+            if item.reasoning:
+                extra["reasoning_content"] = item.reasoning
+            if item.tool_trace:
+                extra["tool_trace"] = item.tool_trace
+            session.add_message(item.role, item.content, **extra)
+        manager.save(session)
+
+        matched = next(
+            (
+                item
+                for item in _dashboard_sessions(manager)
+                if item.get("session_id") == new_session_id
+            ),
+            None,
+        )
+        summary = (
+            SessionSummary(**matched)
+            if matched is not None
+            else SessionSummary(
+                session_id=new_session_id,
+                title=clean_title,
+                created_at="",
+                updated_at="",
+                message_count=len(payload.messages),
+            )
+        )
+        return SessionImportResponse(
+            session=summary,
+            imported_messages=len(payload.messages),
         )
 
     @application.post(
