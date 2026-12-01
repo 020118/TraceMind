@@ -39,6 +39,7 @@ def _init_repo_with_bare_remote(tmp_path: Path) -> tuple[Path, Path]:
     subprocess.run(["git", "config", "user.name", "Tester"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.email", "tester@example.com"], cwd=repo, check=True)
     subprocess.run(["git", "remote", "add", "origin", str(bare)], cwd=repo, check=True)
+    (repo / ".gitignore").write_text(".agent_state/\nsessions.db*\n", encoding="utf-8")
     (repo / "app.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
