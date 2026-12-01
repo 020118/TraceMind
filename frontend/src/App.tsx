@@ -112,6 +112,11 @@ export default function App() {
     localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light"
   );
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 850);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("tracemind.sidebarWidth"));
+    return Number.isFinite(saved) && saved >= 210 && saved <= 460 ? saved : 276;
+  });
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [messagesBySession, setMessagesBySession] = useState<Record<string, ChatMessage[]>>({});
   const [busyBySession, setBusyBySession] = useState<Record<string, boolean>>({});
@@ -531,7 +536,7 @@ export default function App() {
       setPending(null);
       setAttachments([]);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "分叉会话失败");
+      setError(reason instanceof Error ? reason.message : "创建分支会话失败");
     }
   }
 
@@ -784,6 +789,31 @@ export default function App() {
     void refreshTemplates();
   }, [apiKey, historyVersion]);
 
+  useEffect(() => {
+    if (!isResizingSidebar) return;
+    function onMouseMove(e: MouseEvent) {
+      const next = Math.min(460, Math.max(210, e.clientX));
+      setSidebarWidth(next);
+    }
+    function onMouseUp() {
+      setIsResizingSidebar(false);
+    }
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [isResizingSidebar]);
+
+  useEffect(() => {
+    localStorage.setItem("tracemind.sidebarWidth", String(sidebarWidth));
+  }, [sidebarWidth]);
+
   const activeSession = sidebarSessions.find((s) => s.session_id === sessionId);
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
@@ -813,7 +843,10 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <main className={`workspace ${sidebarOpen ? "sidebar-open" : "sidebar-collapsed"}`}>
+      <main
+        className={`workspace ${sidebarOpen ? "sidebar-open" : "sidebar-collapsed"} ${isResizingSidebar ? "resizing" : ""}`}
+        style={{ ["--sidebar-width" as string]: `${sidebarWidth}px` }}
+      >
         <Sidebar
           open={sidebarOpen}
           avatarSrc={AGENT_AVATAR_SRC}
@@ -839,6 +872,21 @@ export default function App() {
           onOpenSettings={() => setSettingsModalOpen(true)}
           onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         />
+
+        <div
+          className={`sidebar-resizer ${isResizingSidebar ? "active" : ""}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整左侧边栏宽度（双击恢复默认）"
+          title="拖动调整宽度，双击恢复默认"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            setIsResizingSidebar(true);
+          }}
+          onDoubleClick={() => setSidebarWidth(276)}
+        >
+          <span />
+        </div>
 
         <section className="chat-panel">
           <header className="panel-heading">
