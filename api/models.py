@@ -207,7 +207,33 @@ class SessionForkRequest(BaseModel):
 
 class SessionForkResponse(BaseModel):
     session: SessionSummary
-    copied_messages: int = 0
+    copied_messages: int
+
+
+class SessionExportMessage(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = ""
+    reasoning: str = ""
+    timestamp: str = ""
+    tool_trace: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SessionExportBundle(BaseModel):
+    version: int = 1
+    session_id: str
+    title: str = "新会话"
+    exported_at: str
+    messages: list[SessionExportMessage] = Field(default_factory=list)
+
+
+class SessionImportRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    messages: list[SessionExportMessage] = Field(min_length=1, max_length=2000)
+
+
+class SessionImportResponse(BaseModel):
+    session: SessionSummary
+    imported_messages: int = 0
 
 
 class MemoryItem(BaseModel):
