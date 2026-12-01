@@ -4,6 +4,7 @@ import type {
   ChatResponse,
   ChatStreamEvent,
   KnowledgeDocument,
+  MemoryItem,
   PromptTemplate,
   RuntimeMetrics,
   SearchResponse,
@@ -350,6 +351,36 @@ export function deleteTemplate(
 ): Promise<{ deleted_template_id: string }> {
   return request<{ deleted_template_id: string }>(
     `/v1/templates/${encodeURIComponent(templateId)}`,
+    apiKey,
+    { method: "DELETE" }
+  );
+}
+
+export function listMemories(
+  apiKey: string,
+  query = ""
+): Promise<{ items: MemoryItem[] }> {
+  const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
+  return request<{ items: MemoryItem[] }>(`/v1/memory/items${qs}`, apiKey);
+}
+
+export function addMemory(
+  content: string,
+  layer: "memory" | "pending",
+  apiKey: string
+): Promise<MemoryItem> {
+  return request<MemoryItem>("/v1/memory/items", apiKey, {
+    method: "POST",
+    body: JSON.stringify({ content, layer })
+  });
+}
+
+export function deleteMemory(
+  itemId: string,
+  apiKey: string
+): Promise<{ deleted_memory_id: string }> {
+  return request<{ deleted_memory_id: string }>(
+    `/v1/memory/items/${encodeURIComponent(itemId)}`,
     apiKey,
     { method: "DELETE" }
   );

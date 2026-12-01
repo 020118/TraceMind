@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   Activity,
   BookOpen,
+  Brain,
   Check,
   MessageSquare,
   Moon,
@@ -49,6 +50,7 @@ interface SidebarProps {
   onDeleteSession: (session: SessionSummary) => void;
   onSearchChange: (value: string) => void;
   onOpenKnowledge: () => void;
+  onOpenMemory: () => void;
   onOpenTelemetry: () => void;
   onOpenSettings: () => void;
   onToggleTheme: () => void;
@@ -73,6 +75,7 @@ export function Sidebar({
   onDeleteSession,
   onSearchChange,
   onOpenKnowledge,
+  onOpenMemory,
   onOpenTelemetry,
   onOpenSettings,
   onToggleTheme
@@ -276,6 +279,10 @@ export function Sidebar({
             <BookOpen size={15} />
             <span>知识库</span>
             <em className="badge">{knowledgeCount}</em>
+          </button>
+          <button type="button" className="rail-action-btn" onClick={onOpenMemory}>
+            <Brain size={15} />
+            <span>个人记忆</span>
           </button>
           <button type="button" className="rail-action-btn" onClick={onOpenTelemetry}>
             <Activity size={15} />

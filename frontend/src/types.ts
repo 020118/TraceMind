@@ -196,6 +196,14 @@ export interface PromptTemplate {
   updated_at: string;
 }
 
+export interface MemoryItem {
+  id: string;
+  layer: "memory" | "pending";
+  section: string;
+  content: string;
+  line_no: number;
+}
+
 export interface ChatMessage extends SessionMessage {
   id: string;
   elapsedMs?: number;
