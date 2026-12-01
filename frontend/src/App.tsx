@@ -8,6 +8,7 @@ import {
   deleteKnowledge,
   deleteSession,
   deleteTemplate,
+  forkSession,
   getApiBaseUrl,
   getHistory,
   getUsage,
@@ -513,6 +514,25 @@ export default function App() {
     }
   }
 
+  async function handleForkSession(target: ChatMessage) {
+    if (busy || target.seq === undefined) return;
+    setError("");
+    try {
+      const response = await forkSession(sessionId, target.seq, apiKey);
+      const next = response.session.session_id;
+      localStorage.setItem(SESSION_ID_STORAGE_KEY, next);
+      setSessions((current) => [
+        response.session,
+        ...current.filter((item) => item.session_id !== next)
+      ]);
+      setSessionId(next);
+      setPending(null);
+      setAttachments([]);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "分叉会话失败");
+    }
+  }
+
   async function handleAddFiles(files: FileList | File[]) {
     const list = Array.from(files);
     if (!list.length || uploadingAttachment) return;
@@ -890,6 +910,7 @@ export default function App() {
                     canRegenerate={message.id === lastAssistantId}
                     onEditResend={(m, next) => void handleEditResend(m, next)}
                     onRegenerate={(m) => void handleRegenerate(m)}
+                    onFork={(m) => void handleForkSession(m)}
                     onPreviewArtifact={(lang, code) => setCanvasArtifact({ lang, code })}
                   />
                 ))}

@@ -570,6 +570,50 @@ class SessionManager:
         self._cache.pop(key, None)
         return deleted
 
+    def fork_session(
+        self,
+        source_key: str,
+        new_key: str,
+        *,
+        up_to_seq: int | None = None,
+        title: str | None = None,
+    ) -> Session:
+        """Clone messages up to ``up_to_seq`` (inclusive) into an independent new session."""
+        if not self.session_exists(source_key):
+            raise KeyError(f"Source session not found: {source_key}")
+        source = self.get_or_create(source_key)
+        copied: list[dict[str, Any]] = []
+        for idx, msg in enumerate(source.messages):
+            msg_seq = msg.get("seq", idx)
+            if up_to_seq is not None and int(msg_seq) > int(up_to_seq):
+                continue
+            cloned = dict(msg)
+            cloned.pop("id", None)
+            cloned.pop("seq", None)
+            copied.append(cloned)
+
+        source_title = str((source.metadata or {}).get("title", "")).strip()
+        if not source_title:
+            first_user = next(
+                (str(m.get("content", "")) for m in copied if m.get("role") == "user"),
+                "",
+            )
+            source_title = _session_summary_text(first_user, 22) or "会话"
+        fork_title = (title or f"{source_title} (分支)").strip()[:80]
+
+        forked = Session(
+            key=new_key,
+            messages=copied,
+            metadata={
+                "title": fork_title,
+                "forked_from": source_key,
+                "forked_at_seq": up_to_seq,
+            },
+        )
+        self.save(forked)
+        self._cache.pop(new_key, None)
+        return self.get_or_create(new_key)
+
     def list_dashboard_sessions(
         self,
         *,

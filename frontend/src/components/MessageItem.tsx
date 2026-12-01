@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, FileText, Pencil, RotateCcw, X } from "lucide-react";
+import { Check, Copy, FileText, GitBranch, Pencil, RotateCcw, X } from "lucide-react";
 import { resolveAssetUrl } from "../api";
 import type { ChatMessage } from "../types";
 import { MarkdownRenderer } from "./MarkdownRenderer";
@@ -23,6 +23,7 @@ interface MessageItemProps {
   canRegenerate: boolean;
   onEditResend: (message: ChatMessage, nextContent: string) => void;
   onRegenerate: (message: ChatMessage) => void;
+  onFork?: (message: ChatMessage) => void;
   onPreviewArtifact?: (lang: string, code: string) => void;
 }
 
@@ -33,6 +34,7 @@ export function MessageItem({
   canRegenerate,
   onEditResend,
   onRegenerate,
+  onFork,
   onPreviewArtifact
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
@@ -194,6 +196,17 @@ export function MessageItem({
               >
                 <RotateCcw size={13} />
                 <span>重新生成</span>
+              </button>
+            )}
+            {onFork && message.seq !== undefined && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onFork(message)}
+                title="从此处分叉出一个独立新会话"
+              >
+                <GitBranch size={13} />
+                <span>分叉</span>
               </button>
             )}
           </div>
