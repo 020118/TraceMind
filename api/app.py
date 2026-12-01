@@ -48,6 +48,8 @@ from api.models import (
     PromptTemplateListResponse,
     SessionCreateResponse,
     SessionDeleteResponse,
+    SessionForkRequest,
+    SessionForkResponse,
     SessionHistoryResponse,
     SessionListResponse,
     SessionMessage,
@@ -961,6 +963,58 @@ def create_app(
         return SessionTruncateResponse(
             session_id=session_id,
             deleted_count=deleted,
+        )
+
+    @application.post(
+        "/v1/sessions/{session_id}/fork",
+        response_model=SessionForkResponse,
+        tags=["chat"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def fork_session_endpoint(
+        session_id: str,
+        payload: SessionForkRequest,
+        request: Request,
+    ) -> SessionForkResponse:
+        """Fork an existing session up to a given message seq into a new branch session."""
+        manager = getattr(request.app.state.runtime, "session_manager", None)
+        if manager is None or not hasattr(manager, "fork_session"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Session store is unavailable",
+            )
+        source_key = f"api:{session_id}"
+        if not manager.session_exists(source_key):
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        new_session_id = f"session-{uuid.uuid4().hex[:12]}"
+        new_key = f"api:{new_session_id}"
+        forked = manager.fork_session(
+            source_key,
+            new_key,
+            up_to_seq=payload.up_to_seq,
+            title=payload.title,
+        )
+        matched = next(
+            (
+                item
+                for item in _dashboard_sessions(manager)
+                if item.get("session_id") == new_session_id
+            ),
+            None,
+        )
+        summary = (
+            SessionSummary(**matched)
+            if matched is not None
+            else SessionSummary(
+                session_id=new_session_id,
+                title=str((forked.metadata or {}).get("title", "分支会话")),
+                message_count=len(forked.messages),
+            )
+        )
+        return SessionForkResponse(
+            session=summary,
+            copied_messages=len(forked.messages),
         )
 
     @application.post(

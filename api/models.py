@@ -199,3 +199,13 @@ class PromptTemplateCreateRequest(BaseModel):
 class PromptTemplateListResponse(BaseModel):
     templates: list[PromptTemplateItem] = Field(default_factory=list)
 
+
+class SessionForkRequest(BaseModel):
+    up_to_seq: int | None = Field(default=None, ge=0)
+    title: str | None = Field(default=None, max_length=80)
+
+
+class SessionForkResponse(BaseModel):
+    session: SessionSummary
+    copied_messages: int = 0
+

@@ -238,6 +238,21 @@ export function truncateSession(
   );
 }
 
+export function forkSession(
+  sessionId: string,
+  upToSeq: number | undefined,
+  apiKey: string
+): Promise<{ session: SessionSummary; copied_messages: number }> {
+  return request<{ session: SessionSummary; copied_messages: number }>(
+    `/v1/sessions/${encodeURIComponent(sessionId)}/fork`,
+    apiKey,
+    {
+      method: "POST",
+      body: JSON.stringify({ up_to_seq: upToSeq ?? null })
+    }
+  );
+}
+
 export function interruptSession(sessionId: string, apiKey: string): Promise<{ status: string; message: string }> {
   return request<{ status: string; message: string }>(
     `/v1/sessions/${encodeURIComponent(sessionId)}/interrupt`, apiKey, { method: "POST" }
