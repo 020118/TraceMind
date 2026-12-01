@@ -2522,6 +2522,45 @@ button {
   gap: 8px;
 }
 
+.ab-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.ab-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.ab-table th,
+.ab-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+}
+
+.ab-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.ab-table th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.ab-lift {
+  font-weight: 600;
+  color: var(--forest);
+}
+
+:root[data-theme="dark"] .ab-lift {
+  color: var(--lime);
+}
+
 /* ── Responsive / Mobile Drawer ──────────────────────────────── */
 
 @media (max-width: 850px) {

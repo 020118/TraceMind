@@ -1,4 +1,5 @@
 import type {
+  ABComparisonResponse,
   BenchmarkReportResponse,
   ChatAttachment,
   ChatResponse,
@@ -321,6 +322,16 @@ export function getBenchmarkReport(apiKey: string): Promise<BenchmarkReportRespo
 
 export function runBenchmark(apiKey: string): Promise<BenchmarkReportResponse> {
   return request<BenchmarkReportResponse>("/v1/eval/run", apiKey, {
+    method: "POST"
+  });
+}
+
+export function getABReport(apiKey: string): Promise<ABComparisonResponse> {
+  return request<ABComparisonResponse>("/v1/eval/ab", apiKey);
+}
+
+export function runABBenchmark(apiKey: string): Promise<ABComparisonResponse> {
+  return request<ABComparisonResponse>("/v1/eval/ab/run", apiKey, {
     method: "POST"
   });
 }

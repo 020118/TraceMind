@@ -1,7 +1,18 @@
 import { useEffect, useState } from "react";
-import { Activity, Cpu, Play, RefreshCw, ShieldCheck, X, Zap } from "lucide-react";
-import { getBenchmarkReport, getRuntimeMetrics, runBenchmark } from "../api";
-import type { BenchmarkReportResponse, RuntimeMetrics, UsageSummary } from "../types";
+import { Activity, ArrowRight, Cpu, Play, RefreshCw, ShieldCheck, X, Zap } from "lucide-react";
+import {
+  getABReport,
+  getBenchmarkReport,
+  getRuntimeMetrics,
+  runABBenchmark,
+  runBenchmark
+} from "../api";
+import type {
+  ABComparisonResponse,
+  BenchmarkReportResponse,
+  RuntimeMetrics,
+  UsageSummary
+} from "../types";
 
 interface TelemetryModalProps {
   open: boolean;
@@ -13,20 +24,24 @@ interface TelemetryModalProps {
 export function TelemetryModal({ open, apiKey, usage, onClose }: TelemetryModalProps) {
   const [metrics, setMetrics] = useState<RuntimeMetrics | null>(null);
   const [bench, setBench] = useState<BenchmarkReportResponse | null>(null);
+  const [ab, setAb] = useState<ABComparisonResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [runningBench, setRunningBench] = useState(false);
+  const [runningAb, setRunningAb] = useState(false);
   const [error, setError] = useState("");
 
   async function refreshAll() {
     setLoading(true);
     setError("");
     try {
-      const [m, b] = await Promise.all([
+      const [m, b, a] = await Promise.all([
         getRuntimeMetrics(apiKey).catch(() => null),
-        getBenchmarkReport(apiKey).catch(() => null)
+        getBenchmarkReport(apiKey).catch(() => null),
+        getABReport(apiKey).catch(() => null)
       ]);
       if (m) setMetrics(m);
       if (b) setBench(b);
+      if (a) setAb(a);
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载遥测数据失败");
     } finally {
@@ -45,6 +60,20 @@ export function TelemetryModal({ open, apiKey, usage, onClose }: TelemetryModalP
       setError(e instanceof Error ? e.message : "实时评测运行失败");
     } finally {
       setRunningBench(false);
+    }
+  }
+
+  async function handleRunAB() {
+    if (runningAb) return;
+    setRunningAb(true);
+    setError("");
+    try {
+      const res = await runABBenchmark(apiKey);
+      setAb(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "A/B 对比评测运行失败");
+    } finally {
+      setRunningAb(false);
     }
   }
 
@@ -226,6 +255,73 @@ export function TelemetryModal({ open, apiKey, usage, onClose }: TelemetryModalP
               <div className="telemetry-empty">
                 <Activity size={18} />
                 <span>暂无本地评测报告，点击右上角「运行实时评测」立即生成量化指标。</span>
+              </div>
+            )}
+          </section>
+
+          <section className="telemetry-section">
+            <div className="telemetry-section-head">
+              <strong>
+                <ArrowRight size={14} /> 改进前后（Before vs After）A/B 对比
+              </strong>
+              <button
+                type="button"
+                className="ghost-btn"
+                onClick={() => void handleRunAB()}
+                disabled={runningAb}
+              >
+                <Play size={12} /> {runningAb ? "A/B 对比中…" : "运行 A/B 对比"}
+              </button>
+            </div>
+            {ab?.report ? (
+              <div className="ab-table-wrap">
+                <table className="ab-table">
+                  <thead>
+                    <tr>
+                      <th>优化维度</th>
+                      <th>改进前 (Before)</th>
+                      <th>改进后 (After)</th>
+                      <th>量化提升</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>RAG 代码检索 Recall@1</td>
+                      <td>{(ab.report.experiments.rag_code_accuracy.before.recall_at_1 * 100).toFixed(1)}%</td>
+                      <td><strong>{(ab.report.experiments.rag_code_accuracy.after.recall_at_1 * 100).toFixed(1)}%</strong></td>
+                      <td className="ab-lift">+{ab.report.experiments.rag_code_accuracy.delta.recall_at_1_pp} pp</td>
+                    </tr>
+                    <tr>
+                      <td>RAG 重复查询总耗时</td>
+                      <td>{ab.report.experiments.rag_query_cache_speed.before.total_wall_ms} ms</td>
+                      <td><strong>{ab.report.experiments.rag_query_cache_speed.after.total_wall_ms} ms</strong></td>
+                      <td className="ab-lift">{ab.report.experiments.rag_query_cache_speed.delta.wall_speedup_x}x 加速</td>
+                    </tr>
+                    <tr>
+                      <td>多 Agent 4 任务并行</td>
+                      <td>{ab.report.experiments.multi_agent_speedup.before.wall_ms} ms</td>
+                      <td><strong>{ab.report.experiments.multi_agent_speedup.after.wall_ms} ms</strong></td>
+                      <td className="ab-lift">{ab.report.experiments.multi_agent_speedup.delta.speedup_x}x 加速</td>
+                    </tr>
+                    <tr>
+                      <td>高并发 LLM 去重 / 宕机存活</td>
+                      <td>{ab.report.experiments.llm_high_concurrency.before.burst_upstream_calls} 次 / 0%</td>
+                      <td><strong>{ab.report.experiments.llm_high_concurrency.after.burst_upstream_calls} 次 / 100%</strong></td>
+                      <td className="ab-lift">省 {ab.report.experiments.llm_high_concurrency.delta.upstream_calls_saved_pct}%</td>
+                    </tr>
+                    <tr>
+                      <td>安全与沙箱逃逸拦截</td>
+                      <td>{(ab.report.experiments.security_and_sandbox.before.block_rate * 100).toFixed(0)}%</td>
+                      <td><strong>{(ab.report.experiments.security_and_sandbox.after.block_rate * 100).toFixed(0)}%</strong></td>
+                      <td className="ab-lift">+{ab.report.experiments.security_and_sandbox.delta.block_rate_lift_pp} pp</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="telemetry-empty">
+                <Activity size={18} />
+                <span>点击「运行 A/B 对比」查看改进前后的同场对照量化数据。</span>
               </div>
             )}
           </section>

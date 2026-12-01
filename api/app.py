@@ -390,6 +390,52 @@ def create_app(
         return {"available": True, "report": report}
 
     @application.get(
+        "/v1/eval/ab",
+        tags=["system"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def get_ab_eval_report() -> dict[str, Any]:
+        """Return the latest Before-vs-After (A/B) comparison report."""
+        report_path = Path("eval/results/ab_comparison_report.json")
+        if not report_path.is_file():
+            return {"available": False, "report": None}
+        try:
+            data = json.loads(report_path.read_text(encoding="utf-8"))
+            return {"available": True, "report": data}
+        except Exception:
+            return {"available": False, "report": None}
+
+    @application.post(
+        "/v1/eval/ab/run",
+        tags=["system"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def run_ab_eval_benchmark() -> dict[str, Any]:
+        """Run the Before-vs-After A/B comparison suite on demand."""
+        try:
+            from eval.ab_comparison_eval import render_ab_markdown, run_ab_comparison
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="A/B benchmark module is not installed",
+            ) from exc
+        report = await run_ab_comparison()
+        out_dir = Path("eval/results")
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "ab_comparison_report.json").write_text(
+                json.dumps(report, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            (out_dir / "ab_comparison_report.md").write_text(
+                render_ab_markdown(report),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+        return {"available": True, "report": report}
+
+    @application.get(
         "/v1/templates",
         response_model=PromptTemplateListResponse,
         tags=["templates"],

@@ -158,6 +158,42 @@ export interface BenchmarkReportResponse {
   } | null;
 }
 
+export interface ABComparisonResponse {
+  available: boolean;
+  report: {
+    generated_at: string;
+    total_duration_ms: number;
+    experiments: {
+      rag_code_accuracy: {
+        before: Record<string, number>;
+        after: Record<string, number>;
+        delta: Record<string, number>;
+      };
+      rag_query_cache_speed: {
+        before: Record<string, number>;
+        after: Record<string, number>;
+        delta: Record<string, number>;
+      };
+      multi_agent_speedup: {
+        before: Record<string, number>;
+        after: Record<string, number>;
+        delta: Record<string, number>;
+      };
+      llm_high_concurrency: {
+        before: Record<string, number>;
+        after: Record<string, number>;
+        delta: Record<string, number>;
+      };
+      security_and_sandbox: {
+        attack_cases: number;
+        before: Record<string, number>;
+        after: Record<string, number>;
+        delta: Record<string, number>;
+      };
+    };
+  } | null;
+}
+
 export interface KnowledgeDocument {
   id: string;
   source_path: string;
