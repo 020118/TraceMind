@@ -16,6 +16,7 @@ import type {
   SessionHistoryResponse,
   SessionImportResponse,
   SessionListResponse,
+  SessionStatsResponse,
   SessionSummary,
   SessionTruncateResponse,
   TaskRunDetail,
@@ -278,6 +279,15 @@ export function importSessionJson(
   });
 }
 
+export function getSessionStats(
+  sessionId: string,
+  apiKey: string
+): Promise<SessionStatsResponse> {
+  return request<SessionStatsResponse>(
+    `/v1/sessions/${encodeURIComponent(sessionId)}/stats`,
+    apiKey
+  );
+}
 export function interruptSession(sessionId: string, apiKey: string): Promise<{ status: string; message: string }> {
   return request<{ status: string; message: string }>(
     `/v1/sessions/${encodeURIComponent(sessionId)}/interrupt`, apiKey, { method: "POST" }

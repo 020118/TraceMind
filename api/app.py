@@ -64,6 +64,7 @@ from api.models import (
     SessionImportResponse,
     SessionListResponse,
     SessionMessage,
+    SessionStatsResponse,
     SessionSummary,
     SessionTruncateRequest,
     SessionTruncateResponse,
@@ -72,6 +73,7 @@ from api.models import (
     TaskRunListResponse,
     TaskRunSummary,
     TaskResumeResponse,
+    ToolUsageStat,
     ToolTraceItem,
     KnowledgeDocument,
     KnowledgeDocumentListResponse,
@@ -1283,6 +1285,111 @@ def create_app(
         return SessionImportResponse(
             session=summary,
             imported_messages=len(payload.messages),
+        )
+
+    @application.get(
+        "/v1/sessions/{session_id}/stats",
+        response_model=SessionStatsResponse,
+        tags=["chat"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def session_stats_endpoint(
+        session_id: str,
+        request: Request,
+    ) -> SessionStatsResponse:
+        """Compute message, token estimate, and per-tool latency statistics for a session."""
+        manager = getattr(request.app.state.runtime, "session_manager", None)
+        if manager is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Session store is unavailable",
+            )
+        key = f"api:{session_id}"
+        session = manager.get_existing(key) if hasattr(manager, "get_existing") else None
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        user_messages = 0
+        assistant_messages = 0
+        total_chars = 0
+        tool_buckets: dict[str, dict[str, Any]] = {}
+
+        for msg in session.messages:
+            role = str(msg.get("role", ""))
+            if role == "user":
+                user_messages += 1
+            elif role == "assistant":
+                assistant_messages += 1
+            else:
+                continue
+
+            content = msg.get("content")
+            if isinstance(content, list):
+                text_str = "\n".join(
+                    str(part.get("text", ""))
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
+            else:
+                text_str = str(content or "")
+            reasoning = str(msg.get("reasoning_content") or msg.get("reasoning") or "")
+            total_chars += len(text_str) + len(reasoning)
+
+            raw_trace = msg.get("tool_trace")
+            if isinstance(raw_trace, list):
+                for item in raw_trace:
+                    if not isinstance(item, dict):
+                        continue
+                    name = str(item.get("name") or "unknown")
+                    bucket = tool_buckets.setdefault(
+                        name,
+                        {"calls": 0, "succeeded": 0, "failed": 0, "duration_sum": 0.0},
+                    )
+                    bucket["calls"] += 1
+                    st = str(item.get("status") or "succeeded").lower()
+                    if st in {"failed", "timeout", "error", "cancelled"}:
+                        bucket["failed"] += 1
+                    else:
+                        bucket["succeeded"] += 1
+                    try:
+                        bucket["duration_sum"] += float(item.get("duration_ms") or 0.0)
+                    except (TypeError, ValueError):
+                        pass
+
+        tools_list = [
+            ToolUsageStat(
+                name=name,
+                calls=b["calls"],
+                succeeded=b["succeeded"],
+                failed=b["failed"],
+                avg_duration_ms=round(b["duration_sum"] / b["calls"], 1) if b["calls"] else 0.0,
+            )
+            for name, b in sorted(tool_buckets.items(), key=lambda kv: (-kv[1]["calls"], kv[0]))
+        ]
+        total_tool_calls = sum(t.calls for t in tools_list)
+        total_succeeded = sum(t.succeeded for t in tools_list)
+        success_rate = round((total_succeeded / total_tool_calls) * 100.0, 1) if total_tool_calls else 100.0
+        estimated_tokens = max(1, round(total_chars / 2.2)) if total_chars > 0 else 0
+
+        meta = session.metadata or {}
+        forked_raw = str(meta.get("forked_from") or "")
+        forked_from = forked_raw.removeprefix("api:") if forked_raw else ""
+
+        return SessionStatsResponse(
+            session_id=session_id,
+            title=str(meta.get("title") or "新会话"),
+            pinned=bool(meta.get("pinned", False)),
+            forked_from=forked_from,
+            total_messages=user_messages + assistant_messages,
+            user_messages=user_messages,
+            assistant_messages=assistant_messages,
+            total_chars=total_chars,
+            estimated_tokens=estimated_tokens,
+            total_tool_calls=total_tool_calls,
+            tool_success_rate=success_rate,
+            tools=tools_list,
+            created_at=session.created_at.isoformat() if getattr(session, "created_at", None) else "",
+            updated_at=session.updated_at.isoformat() if getattr(session, "updated_at", None) else "",
         )
 
     @application.post(
