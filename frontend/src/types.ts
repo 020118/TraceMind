@@ -124,6 +124,38 @@ export interface ModelUsageItem {
 
 export interface UsageSummary extends Omit<ModelUsageItem, "model"> {
   by_model: ModelUsageItem[];
+  today_cost_usd?: number;
+  daily_budget_usd?: number;
+}
+
+export interface RuntimeMetrics {
+  llm: {
+    max_concurrency?: number;
+    in_flight?: number;
+    peak_in_flight?: number;
+    total_requests?: number;
+    circuit_state?: string;
+    fallback_calls?: number;
+    cache_entries?: number;
+    cache_hits?: number;
+    coalesced_hits?: number;
+    avg_latency_ms?: number;
+    p95_latency_ms?: number;
+  };
+  reliability: Record<string, number>;
+}
+
+export interface BenchmarkReportResponse {
+  available: boolean;
+  report: {
+    generated_at: string;
+    total_duration_ms: number;
+    rag: Record<string, number>;
+    multi_agent: Record<string, number>;
+    llm_resilience: Record<string, number>;
+    sandbox: Record<string, number>;
+    tool_routing: Record<string, number>;
+  } | null;
 }
 
 export interface KnowledgeDocument {

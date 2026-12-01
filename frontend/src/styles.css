@@ -2268,6 +2268,146 @@ button {
   font-weight: 600;
 }
 
+/* ── Telemetry & Benchmark Modal ─────────────────────────────── */
+
+.telemetry-modal {
+  width: min(760px, calc(100vw - 24px));
+}
+
+.telemetry-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.telemetry-body {
+  display: grid;
+  gap: 18px;
+}
+
+.telemetry-section {
+  display: grid;
+  gap: 10px;
+}
+
+.telemetry-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.telemetry-section-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-strong);
+}
+
+.telemetry-section-head small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.circuit-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(20, 61, 45, 0.12);
+  color: var(--forest);
+}
+
+.circuit-pill.open {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.circuit-pill.half_open {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+
+:root[data-theme="dark"] .circuit-pill.closed {
+  background: rgba(201, 240, 90, 0.14);
+  color: var(--lime);
+}
+
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.bench-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.metric-card,
+.bench-card {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metric-card span,
+.bench-card span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.metric-card strong,
+.bench-card strong {
+  font-size: 18px;
+  color: var(--ink-strong);
+}
+
+.metric-card small,
+.bench-card small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.budget-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.budget-bar-fill {
+  height: 100%;
+  background: var(--forest);
+  transition: width 0.25s ease;
+}
+
+:root[data-theme="dark"] .budget-bar-fill {
+  background: var(--lime);
+}
+
+.budget-bar-fill.danger {
+  background: var(--danger);
+}
+
+.telemetry-empty {
+  padding: 18px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* ── Responsive / Mobile Drawer ──────────────────────────────── */
 
 @media (max-width: 850px) {

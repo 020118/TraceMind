@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  Activity,
   BookOpen,
   Check,
   MessageSquare,
@@ -48,6 +49,7 @@ interface SidebarProps {
   onDeleteSession: (session: SessionSummary) => void;
   onSearchChange: (value: string) => void;
   onOpenKnowledge: () => void;
+  onOpenTelemetry: () => void;
   onOpenSettings: () => void;
   onToggleTheme: () => void;
 }
@@ -71,6 +73,7 @@ export function Sidebar({
   onDeleteSession,
   onSearchChange,
   onOpenKnowledge,
+  onOpenTelemetry,
   onOpenSettings,
   onToggleTheme
 }: SidebarProps) {
@@ -273,6 +276,10 @@ export function Sidebar({
             <BookOpen size={15} />
             <span>知识库</span>
             <em className="badge">{knowledgeCount}</em>
+          </button>
+          <button type="button" className="rail-action-btn" onClick={onOpenTelemetry}>
+            <Activity size={15} />
+            <span>性能与评测</span>
           </button>
           <button type="button" className="rail-action-btn" onClick={onOpenSettings}>
             <Settings size={15} />
