@@ -29,7 +29,28 @@ services:
       - agent_dev_workspace:/home/agent/.akashic/workspace
       - ./config.toml:/app/config.toml:ro
       - ./knowledge_docs:/home/agent/.akashic/workspace/knowledge_docs:ro
-    command: ["uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    command:
+      [
+        "uvicorn",
+        "api.app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--reload",
+        "--reload-dir",
+        "/app/api",
+        "--reload-dir",
+        "/app/agent",
+        "--reload-dir",
+        "/app/session",
+        "--reload-dir",
+        "/app/core",
+        "--reload-dir",
+        "/app/memory",
+        "--reload-dir",
+        "/app/bus"
+      ]
     depends_on:
       qdrant:
         condition: service_healthy
