@@ -215,10 +215,12 @@ export interface ChatStreamEvent {
     | "answer_reset"
     | "tool_started"
     | "tool_finished"
+    | "ping"
     | "turn_finished"
     | "error";
   iteration?: number;
   delta?: string;
+  elapsed_ms?: number;
   call_id?: string;
   name?: string;
   arguments?: Record<string, unknown>;

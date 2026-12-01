@@ -1044,7 +1044,14 @@ def create_app(
 
         started = time.perf_counter()
 
+        heartbeat_seconds = max(
+            0.02,
+            parse_float_env("AGENT_STREAM_HEARTBEAT_SECONDS", 15.0),
+        )
+
         async def generate():
+            stream_iter = None
+            next_task: asyncio.Task[Any] | None = None
             try:
                 stream_kwargs: dict[str, Any] = {
                     "session_id": payload.session_id,
@@ -1056,7 +1063,39 @@ def create_app(
                     stream_kwargs["mode"] = effective_mode
                 if payload.media:
                     stream_kwargs["media"] = list(payload.media)
-                async for request_id, event in runtime.api_channel.request_stream(**stream_kwargs):
+
+                stream_iter = runtime.api_channel.request_stream(**stream_kwargs).__aiter__()
+                while True:
+                    if next_task is None:
+                        next_task = asyncio.create_task(stream_iter.__anext__())
+                    done, _ = await asyncio.wait({next_task}, timeout=heartbeat_seconds)
+                    if not done:
+                        if await request.is_disconnected():
+                            loop = getattr(runtime, "agent_loop", None)
+                            if loop is not None:
+                                loop.request_interrupt(
+                                    f"api:{payload.session_id}",
+                                    sender="client_disconnect",
+                                    command="/disconnect",
+                                )
+                            return
+                        yield json.dumps(
+                            {
+                                "type": "ping",
+                                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                            },
+                            ensure_ascii=False,
+                        ) + "\n"
+                        continue
+
+                    try:
+                        request_id, event = next_task.result()
+                    except StopAsyncIteration:
+                        next_task = None
+                        break
+                    finally:
+                        next_task = None
+
                     if await request.is_disconnected():
                         loop = getattr(runtime, "agent_loop", None)
                         if loop is not None:
@@ -1095,6 +1134,15 @@ def create_app(
                     {"type": "error", "message": "Agent response timeout"},
                     ensure_ascii=False,
                 ) + "\n"
+            finally:
+                if next_task is not None and not next_task.done():
+                    next_task.cancel()
+                    await asyncio.gather(next_task, return_exceptions=True)
+                if stream_iter is not None and hasattr(stream_iter, "aclose"):
+                    try:
+                        await stream_iter.aclose()
+                    except Exception:
+                        pass
 
         return StreamingResponse(
             generate(),
