@@ -29,6 +29,7 @@ import { KnowledgeModal } from "./components/KnowledgeModal";
 import { CanvasDrawer, type CanvasArtifact } from "./components/CanvasDrawer";
 import { ApprovalModal } from "./components/ApprovalModal";
 import { CommandPalette } from "./components/CommandPalette";
+import { TelemetryModal } from "./components/TelemetryModal";
 import { MessageItem } from "./components/MessageItem";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
@@ -124,6 +125,7 @@ export default function App() {
   const [mode, setMode] = useState(() => localStorage.getItem("tracemind.mode") || "balanced");
   const [knowledge, setKnowledge] = useState<KnowledgeDocument[]>([]);
   const [knowledgeModalOpen, setKnowledgeModalOpen] = useState(false);
+  const [telemetryModalOpen, setTelemetryModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [templates, setTemplates] = useState<PromptTemplate[]>([]);
@@ -813,6 +815,7 @@ export default function App() {
           onDeleteSession={(s) => void removeSession(s)}
           onSearchChange={setSearchQuery}
           onOpenKnowledge={() => setKnowledgeModalOpen(true)}
+          onOpenTelemetry={() => setTelemetryModalOpen(true)}
           onOpenSettings={() => setSettingsModalOpen(true)}
           onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         />
@@ -964,6 +967,13 @@ export default function App() {
         onApiKeyChange={setApiKey}
         onApiKeyCommit={() => setHistoryVersion((v) => v + 1)}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+      />
+
+      <TelemetryModal
+        open={telemetryModalOpen}
+        apiKey={apiKey}
+        usage={usage}
+        onClose={() => setTelemetryModalOpen(false)}
       />
 
       <ApprovalModal

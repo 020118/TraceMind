@@ -1,9 +1,11 @@
 import type {
+  BenchmarkReportResponse,
   ChatAttachment,
   ChatResponse,
   ChatStreamEvent,
   KnowledgeDocument,
   PromptTemplate,
+  RuntimeMetrics,
   SearchResponse,
   SessionCreateResponse,
   SessionDeleteResponse,
@@ -291,6 +293,20 @@ export function listSessions(apiKey: string): Promise<SessionListResponse> {
 
 export function getUsage(apiKey: string): Promise<UsageSummary> {
   return request<UsageSummary>("/v1/usage", apiKey);
+}
+
+export function getRuntimeMetrics(apiKey: string): Promise<RuntimeMetrics> {
+  return request<RuntimeMetrics>("/v1/metrics/runtime", apiKey);
+}
+
+export function getBenchmarkReport(apiKey: string): Promise<BenchmarkReportResponse> {
+  return request<BenchmarkReportResponse>("/v1/eval/report", apiKey);
+}
+
+export function runBenchmark(apiKey: string): Promise<BenchmarkReportResponse> {
+  return request<BenchmarkReportResponse>("/v1/eval/run", apiKey, {
+    method: "POST"
+  });
 }
 
 export function listTemplates(apiKey: string): Promise<{ templates: PromptTemplate[] }> {

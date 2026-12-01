@@ -338,6 +338,52 @@ def create_app(
         }
 
     @application.get(
+        "/v1/eval/report",
+        tags=["system"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def get_eval_report() -> dict[str, Any]:
+        """Return the latest persisted quantitative benchmark report if available."""
+        report_path = Path("eval/results/benchmark_report.json")
+        if not report_path.is_file():
+            return {"available": False, "report": None}
+        try:
+            data = json.loads(report_path.read_text(encoding="utf-8"))
+            return {"available": True, "report": data}
+        except Exception:
+            return {"available": False, "report": None}
+
+    @application.post(
+        "/v1/eval/run",
+        tags=["system"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def run_eval_benchmark() -> dict[str, Any]:
+        """Execute the offline quantitative benchmark suite on demand."""
+        try:
+            from eval.benchmark_suite import render_benchmark_markdown, run_full_benchmark
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Benchmark suite module is not installed",
+            ) from exc
+        report = await run_full_benchmark()
+        out_dir = Path("eval/results")
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "benchmark_report.json").write_text(
+                json.dumps(report, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            (out_dir / "benchmark_report.md").write_text(
+                render_benchmark_markdown(report),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+        return {"available": True, "report": report}
+
+    @application.get(
         "/v1/templates",
         response_model=PromptTemplateListResponse,
         tags=["templates"],
