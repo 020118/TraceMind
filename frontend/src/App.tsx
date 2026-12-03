@@ -19,9 +19,11 @@ import {
   listKnowledge,
   listProjects,
   listSessions,
+  listTasks,
   listTemplates,
   patchSession,
   resumeTask,
+  continueTask,
   searchSessions,
   setApiBaseUrl,
   streamChat,
@@ -158,6 +160,12 @@ export default function App() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [lastTaskTrace, setLastTaskTrace] = useState("");
+  const [resumableTask, setResumableTask] = useState<{
+    traceId: string;
+    userPreview: string;
+    resumable: boolean;
+    reason: string;
+  } | null>(null);
 
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const messageListRef = useRef<HTMLDivElement>(null);
@@ -254,6 +262,31 @@ export default function App() {
       })
       .finally(() => {
         if (!cancelled) setHistoryLoading(false);
+      });
+    void listTasks(sessionId, apiKey)
+      .then(({ tasks }) => {
+        if (cancelled) return;
+        const candidate = tasks[0];
+        if (
+          !candidate ||
+          !["INTERRUPTED", "FAILED", "NEEDS_REVIEW", "CANCELLED"].includes(
+            candidate.status
+          )
+        ) {
+          setResumableTask(null);
+          setLastTaskTrace("");
+          return;
+        }
+        setLastTaskTrace(candidate.trace_id);
+        setResumableTask({
+          traceId: candidate.trace_id,
+          userPreview: candidate.user_preview || "",
+          resumable: Boolean(candidate.resumable),
+          reason: candidate.resume_reason || "上一轮任务已中断"
+        });
+      })
+      .catch(() => {
+        // Task history is best-effort; never block the session view.
       });
     return () => {
       cancelled = true;
@@ -486,6 +519,8 @@ export default function App() {
             .catch(() => {});
           void refreshSessionList();
           void refreshUsage();
+          setResumableTask(null);
+          setLastTaskTrace("");
         } else if (event.type === "error") {
           throw new Error(event.message || "Agent 流式响应失败");
         }
@@ -495,6 +530,12 @@ export default function App() {
       if (controller.signal.aborted) {
         setError("本轮已停止；如需继续，可重新发送或点击重试。");
         setLastTaskTrace(traceId);
+        setResumableTask({
+          traceId,
+          userPreview: content,
+          resumable: true,
+          reason: "本轮已中断"
+        });
         // Do NOT mark serviceStatus as offline on user-initiated stop!
       } else {
         setError(reason instanceof Error ? reason.message : "发送失败，请稍后重试");
@@ -621,12 +662,49 @@ export default function App() {
       ]);
       setPending(response.pending_confirmation);
       setLastTaskTrace("");
+      setResumableTask(null);
       setError("");
       void refreshSessionList();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "任务重试失败");
     } finally {
       setBusyBySession((prev) => ({ ...prev, [sessionId]: false }));
+      setHistoryVersion((value) => value + 1);
+    }
+  }
+
+  async function continueLastTask() {
+    if (!resumableTask?.resumable || busy) return;
+    setBusyBySession((prev) => ({ ...prev, [sessionId]: true }));
+    setError("");
+    try {
+      const response: ChatResponse = await continueTask(
+        resumableTask.traceId,
+        sessionId,
+        apiKey,
+        mode
+      );
+      updateSessionMessages(sessionId, (list) => [
+        ...list,
+        toMessage("assistant", response.answer || "（没有返回内容）", response.trace, {
+          reasoning_content: response.reasoning_content || "",
+          elapsedMs: response.elapsed_ms,
+          traceId: response.trace_id
+        })
+      ]);
+      setPending(response.pending_confirmation);
+      setLastTaskTrace("");
+      setResumableTask(null);
+      void refreshSessionList();
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 409) {
+        setError("该任务需要人工复核，无法自动继续。你可以重新生成或检查工具副作用。");
+      } else {
+        setError(reason instanceof Error ? reason.message : "任务继续失败");
+      }
+    } finally {
+      setBusyBySession((prev) => ({ ...prev, [sessionId]: false }));
+      setHistoryVersion((value) => value + 1);
     }
   }
 
@@ -1164,10 +1242,28 @@ export default function App() {
 
           <div className="composer-wrap">
             <div className="composer-inner">
+              {resumableTask && (
+                <div className="error-banner">
+                  <span>
+                    上一轮任务已中断
+                    {resumableTask.userPreview
+                      ? `：${resumableTask.userPreview.slice(0, 80)}`
+                      : ""}
+                  </span>
+                  {resumableTask.resumable && (
+                    <button type="button" onClick={() => void continueLastTask()}>
+                      继续执行
+                    </button>
+                  )}
+                  <button type="button" onClick={() => void retryLastTask()}>
+                    重新生成
+                  </button>
+                </div>
+              )}
               {error && (
                 <div className="error-banner">
                   <span>{error}</span>
-                  {lastTaskTrace && (
+                  {lastTaskTrace && !resumableTask && (
                     <button type="button" onClick={() => void retryLastTask()}>
                       重试任务
                     </button>
