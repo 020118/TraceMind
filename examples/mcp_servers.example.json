@@ -1,0 +1,17 @@
+{
+  "servers": {
+    "health": {
+      "command": ["python", "-m", "health_mcp"],
+      "cwd": "/absolute/path/to/personal-data",
+      "env": {
+        "HEALTH_DB": "/absolute/path/to/personal-data/health.db"
+      }
+    },
+    "email": {
+      "command": ["python", "-m", "email_mcp"],
+      "env": {
+        "EMAIL_DB": "/absolute/path/to/personal-data/personal_data.db"
+      }
+    }
+  }
+}
