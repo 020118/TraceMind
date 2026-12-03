@@ -8,6 +8,7 @@ fixtures, but ``AgentRuntime`` starts :class:`AgentLoop` from this module.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import mimetypes
@@ -22,6 +23,16 @@ from agent.core.events import AfterSendEvent
 from agent.lifecycle.turn import TurnLifecycle
 from agent.looping.interrupt import InterruptResult, TurnInterruptState
 from agent.looping.ports import AgentLoopConfig, AgentLoopDeps
+from agent.looping.resume import (
+    ACTION_AWAIT_CONFIRMATION,
+    ACTION_CALL_MODEL,
+    ACTION_COMPLETED,
+    ACTION_EXECUTE_TOOLS,
+    ACTION_NEEDS_REVIEW,
+    ResumeBlockedError,
+    ResumePlan,
+    build_resume_plan,
+)
 from agent.provider import ContentSafetyError, ContextLengthError, LLMResponse
 from agent.reliability import OperationRecord, ReliabilityStore
 from agent.reliability.journal import (
@@ -31,6 +42,18 @@ from agent.reliability.journal import (
     NEEDS_REVIEW,
     PENDING_CONFIRMATION,
     RUNNING,
+    STEP_AWAITING_CONFIRMATION,
+    STEP_CONTEXT,
+    STEP_FAILED,
+    STEP_FINAL,
+    STEP_MODEL,
+    STEP_PENDING,
+    STEP_RESUME,
+    STEP_RUNNING,
+    STEP_SUCCEEDED,
+    STEP_TOOL,
+    STEP_UNKNOWN,
+    STEP_USER,
     SUCCEEDED,
     TASK_CANCELLED,
     TASK_FAILED,
@@ -177,7 +200,38 @@ class AgentLoop:
                     await self._process(message)
                 except asyncio.CancelledError:
                     logger.info("Agent turn cancelled session=%s", key)
+                    trace_id = self._trace_id(message)
+                    if trace_id:
+                        try:
+                            self.reliability.finalize_interrupted_steps(
+                                trace_id, error="Agent turn 被取消"
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Failed to finalize interrupted steps trace_id=%s",
+                                trace_id,
+                            )
                     self._mark_task_interrupted(message, "Agent turn 被取消")
+                except ResumeBlockedError as exc:
+                    logger.warning(
+                        "Agent resume blocked session=%s: %s", key, exc
+                    )
+                    await self._emit_stream_event(
+                        message, "error", message=str(exc)
+                    )
+                    await self.bus.publish_outbound(
+                        OutboundMessage(
+                            channel=message.channel,
+                            chat_id=message.chat_id,
+                            content=str(exc),
+                            metadata={
+                                "agent_loop": "new",
+                                "session_key": key,
+                                "trace_id": self._trace_id(message),
+                                "resume_blocked": True,
+                            },
+                        )
+                    )
                 except Exception:
                     logger.exception("Agent turn failed session=%s", key)
                     self._mark_task_failed(message, "Agent turn 执行异常")
@@ -319,6 +373,14 @@ class AgentLoop:
         dispatch_outbound: bool = True,
     ) -> OutboundMessage:
         await self._ensure_recovered()
+        resume_trace_id = str((message.metadata or {}).get("_resume_trace_id", "") or "")
+        if resume_trace_id:
+            return await self._process_resume(
+                message,
+                resume_trace_id,
+                dispatch_outbound=dispatch_outbound,
+            )
+
         task_run = self.reliability.create_task_run(
             session_key=message.session_key,
             channel=message.channel,
@@ -328,6 +390,12 @@ class AgentLoop:
         trace_id = task_run.trace_id
         message.metadata["_trace_id"] = trace_id
         self._active_trace_ids[message.session_key] = trace_id
+        self.reliability.append_turn_step(
+            trace_id,
+            kind=STEP_USER,
+            status=STEP_SUCCEEDED,
+            payload={"content": message.content, "media": list(message.media or [])},
+        )
         self.reliability.update_task_run(
             trace_id,
             phase="context",
@@ -393,8 +461,267 @@ class AgentLoop:
             history=history,
             memory_block=before_reasoning.memory_block,
         )
+        self.reliability.append_turn_step(
+            trace_id,
+            kind=STEP_CONTEXT,
+            status=STEP_SUCCEEDED,
+            payload={"messages": messages},
+        )
 
         turn = await self._run_reasoning(message, messages, trace_id=trace_id)
+        return await self._finalize_success(
+            message=message,
+            session=session,
+            turn=turn,
+            trace_id=trace_id,
+            dispatch_outbound=dispatch_outbound,
+        )
+
+    async def _process_resume(
+        self,
+        message: InboundMessage,
+        trace_id: str,
+        *,
+        dispatch_outbound: bool,
+    ) -> OutboundMessage:
+        """Continue a previous turn from its durable step ledger."""
+        record = self.reliability.get_task_run(trace_id)
+        if record is None or record.session_key != message.session_key:
+            raise ResumeBlockedError("任务不存在或不属于当前会话")
+        if record.status not in {
+            TASK_INTERRUPTED,
+            TASK_CANCELLED,
+            TASK_FAILED,
+            TASK_NEEDS_REVIEW,
+        }:
+            raise ResumeBlockedError(f"任务状态 {record.status} 不支持继续执行")
+
+        steps = self.reliability.list_turn_steps(trace_id)
+        plan = build_resume_plan(steps)
+        if plan.action == ACTION_NEEDS_REVIEW:
+            self.reliability.update_task_run(
+                trace_id,
+                status=TASK_NEEDS_REVIEW,
+                phase="needs_review",
+                error=plan.reason,
+            )
+            raise ResumeBlockedError(plan.reason)
+        if plan.action == ACTION_COMPLETED:
+            raise ResumeBlockedError("任务已经完成，无需继续")
+        if plan.action == ACTION_AWAIT_CONFIRMATION:
+            return await self._resume_waiting_confirmation(
+                message, trace_id, plan, dispatch_outbound=dispatch_outbound
+            )
+        if plan.action not in {ACTION_CALL_MODEL, ACTION_EXECUTE_TOOLS}:
+            raise ResumeBlockedError(f"未知恢复动作: {plan.action}")
+
+        self.reliability.reset_task_for_resume(trace_id)
+        message.metadata["_trace_id"] = trace_id
+        message.content = record.user_content
+        if not message.media:
+            user_step = next(
+                (step for step in steps if step.kind == STEP_USER), None
+            )
+            if user_step is not None:
+                message.media = list(user_step.payload.get("media") or [])
+        self._active_trace_ids[message.session_key] = trace_id
+        self.reliability.append_turn_step(
+            trace_id,
+            kind=STEP_RESUME,
+            status=STEP_SUCCEEDED,
+            payload={"action": plan.action, "reason": plan.reason},
+        )
+        await self._emit_stream_event(
+            message,
+            "turn_resumed",
+            trace_id=trace_id,
+            action=plan.action,
+        )
+        session = self.session_manager.get_or_create(message.session_key)
+
+        if plan.action == ACTION_EXECUTE_TOOLS:
+            confirmation_reply = await self._execute_pending_tools(
+                message, trace_id, plan
+            )
+            if confirmation_reply is not None:
+                # Do not mark the turn complete: some planned tools may still
+                # be pending, and the destructive call needs human confirmation.
+                self.reliability.update_task_run(
+                    trace_id,
+                    status=TASK_NEEDS_REVIEW,
+                    phase="awaiting_confirmation",
+                    error="任务包含待确认的破坏性操作，确认后请重新生成或人工复核",
+                )
+                outbound = OutboundMessage(
+                    channel=message.channel,
+                    chat_id=message.chat_id,
+                    content=confirmation_reply,
+                    metadata={
+                        "agent_loop": "new",
+                        "session_key": message.session_key,
+                        "trace_id": trace_id,
+                        "tools_used": list(plan.tools_used),
+                        "tool_chain": list(plan.tool_chain),
+                        "resumed": True,
+                    },
+                )
+                if dispatch_outbound:
+                    await self.bus.publish_outbound(outbound)
+                return outbound
+
+        turn = await self._run_reasoning(
+            message,
+            plan.messages,
+            trace_id=trace_id,
+            initial_iteration=plan.iteration,
+            initial_tools_used=plan.tools_used,
+            initial_tool_chain=plan.tool_chain,
+            initial_tainted=plan.tainted,
+        )
+        return await self._finalize_success(
+            message=message,
+            session=session,
+            turn=turn,
+            trace_id=trace_id,
+            dispatch_outbound=dispatch_outbound,
+        )
+
+    async def _resume_waiting_confirmation(
+        self,
+        message: InboundMessage,
+        trace_id: str,
+        plan: ResumePlan,
+        *,
+        dispatch_outbound: bool,
+    ) -> OutboundMessage:
+        operation = (
+            self.reliability.get_operation(plan.operation_id)
+            if plan.operation_id
+            else None
+        )
+        tool_name = operation.tool_name if operation is not None else "破坏性操作"
+        reply = (
+            f"任务仍在等待确认：{tool_name}。请先在界面确认或取消该操作，"
+            "确认后系统会继续执行。"
+        )
+        self.reliability.update_task_run(
+            trace_id,
+            status=TASK_SUCCEEDED,
+            phase="awaiting_confirmation",
+            error="",
+        )
+        outbound = OutboundMessage(
+            channel=message.channel,
+            chat_id=message.chat_id,
+            content=reply,
+            metadata={
+                "agent_loop": "new",
+                "session_key": message.session_key,
+                "trace_id": trace_id,
+                "tools_used": [],
+                "tool_chain": [],
+                "resumed": True,
+            },
+        )
+        if dispatch_outbound:
+            await self.bus.publish_outbound(outbound)
+        return outbound
+
+    async def _execute_pending_tools(
+        self,
+        message: InboundMessage,
+        trace_id: str,
+        plan: ResumePlan,
+    ) -> str | None:
+        """Execute only tools that never started, appending their results."""
+        for pending in plan.pending_tools:
+            started = time.perf_counter()
+            self.reliability.update_turn_step(
+                trace_id,
+                pending.seq,
+                status=STEP_RUNNING,
+                payload={"arguments": pending.arguments},
+            )
+            needs_confirm = self._tool_requires_confirmation(
+                pending.name, taint_escalated=plan.tainted
+            )
+            result = await self._execute_tool(
+                pending.name,
+                pending.arguments,
+                session_key=message.session_key,
+                channel=message.channel,
+                chat_id=message.chat_id,
+                taint_escalated=plan.tainted,
+            )
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            safe_result = redact_secrets(result)
+            bounded_result = _truncate_tool_result(safe_result)
+            prompt_content = wrap_untrusted_tool_output(
+                pending.name, bounded_result
+            )
+            operation_id = ""
+            if needs_confirm:
+                status = STEP_AWAITING_CONFIRMATION
+                pending_operation = self.reliability.get_pending_operation(
+                    message.session_key
+                )
+                if pending_operation is not None:
+                    operation_id = pending_operation.operation_id
+            elif "执行超时" in result:
+                status = STEP_FAILED
+            elif any(
+                marker in result
+                for marker in ("错误:", "失败：", "未执行：", "执行出错:")
+            ):
+                status = STEP_FAILED
+            else:
+                status = STEP_SUCCEEDED
+            self.reliability.update_turn_step(
+                trace_id,
+                pending.seq,
+                status=status,
+                operation_id=operation_id,
+                payload={
+                    "arguments": pending.arguments,
+                    "content": prompt_content,
+                    "result": safe_result,
+                    "duration_ms": elapsed_ms,
+                },
+            )
+            plan.messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": pending.call_id,
+                    "content": prompt_content,
+                }
+            )
+            plan.tools_used.append(pending.name)
+            plan.tool_chain.append(
+                {
+                    "call_id": pending.call_id,
+                    "name": pending.name,
+                    "arguments": dict(pending.arguments),
+                    "result": safe_result,
+                    "status": "succeeded" if status == STEP_SUCCEEDED else "failed",
+                    "duration_ms": elapsed_ms,
+                    "operation_id": operation_id,
+                }
+            )
+            if pending.name in {"web_fetch", "web_search"} or pending.name.startswith("mcp_"):
+                plan.tainted = True
+            if needs_confirm:
+                return safe_result
+        return None
+
+    async def _finalize_success(
+        self,
+        *,
+        message: InboundMessage,
+        session: Any,
+        turn: _TurnResult,
+        trace_id: str,
+        dispatch_outbound: bool,
+    ) -> OutboundMessage:
         after_reasoning = await self._lifecycle.run_after_reasoning(
             channel=message.channel,
             chat_id=message.chat_id,
@@ -413,6 +740,7 @@ class AgentLoop:
             tools_used=turn.tools_used,
             tool_chain=turn.tool_chain,
             reasoning_content=turn.reasoning_content,
+            trace_id=trace_id,
         )
         self.reliability.update_task_run(
             trace_id,
@@ -421,6 +749,12 @@ class AgentLoop:
             iteration=len(turn.tool_chain),
             checkpoint={},
             tool_chain=turn.tool_chain,
+        )
+        self.reliability.append_turn_step(
+            trace_id,
+            kind=STEP_FINAL,
+            status=STEP_SUCCEEDED,
+            payload={"reply": reply},
         )
         await self._lifecycle.run_after_turn(
             channel=message.channel,
@@ -536,6 +870,10 @@ class AgentLoop:
         messages: list[dict[str, Any]],
         *,
         trace_id: str = "",
+        initial_iteration: int = 0,
+        initial_tools_used: list[str] | None = None,
+        initial_tool_chain: list[dict[str, Any]] | None = None,
+        initial_tainted: bool = False,
     ) -> _TurnResult:
         deferred = (
             self._llm_config.tool_search_enabled
@@ -543,8 +881,8 @@ class AgentLoop:
         )
         visible_names = self.tools.get_initial_tool_names(deferred=deferred)
         schemas = self.tools.to_openai_tools(visible_names) if visible_names else None
-        tools_used: list[str] = []
-        tool_chain: list[dict[str, Any]] = []
+        tools_used: list[str] = list(initial_tools_used or [])
+        tool_chain: list[dict[str, Any]] = list(initial_tool_chain or [])
 
         mode = str((message.metadata or {}).get("mode", "balanced")).lower()
         active_provider = self.provider
@@ -564,9 +902,9 @@ class AgentLoop:
         reasoning_chunks: list[str] = []
         last_call_sig: str | None = None
         repeat_call_count = 0
-        tainted_by_untrusted = False
+        tainted_by_untrusted = initial_tainted
 
-        for iteration in range(iteration_limit):
+        for iteration in range(max(0, initial_iteration), iteration_limit):
             self._checkpoint_task(
                 trace_id,
                 phase="awaiting_model",
@@ -635,6 +973,15 @@ class AgentLoop:
                 )
 
             used_model = active_model
+            model_step_seq = 0
+            if trace_id:
+                model_step = self.reliability.append_turn_step(
+                    trace_id,
+                    kind=STEP_MODEL,
+                    status=STEP_RUNNING,
+                    payload={"iteration": iteration},
+                )
+                model_step_seq = model_step.seq
             try:
                 response, used_model = await self._call_model_with_fallback(
                     active_provider=active_provider,
@@ -646,22 +993,64 @@ class AgentLoop:
                     on_reasoning_delta=on_reasoning_delta,
                     has_streamed=lambda: streamed_content or streamed_thinking,
                 )
-            except ContentSafetyError:
+            except ContentSafetyError as exc:
+                if model_step_seq:
+                    self.reliability.update_turn_step(
+                        trace_id,
+                        model_step_seq,
+                        status=STEP_FAILED,
+                        error=str(exc),
+                    )
                 return _TurnResult(
                     reply="抱歉，当前请求或上下文触发了上游模型的内容安全策略，请调整表述后重试。",
                     tools_used=tools_used,
                     tool_chain=tool_chain,
                     reasoning_content="\n\n".join(reasoning_chunks),
                 )
-            except ContextLengthError:
+            except ContextLengthError as exc:
+                if model_step_seq:
+                    self.reliability.update_turn_step(
+                        trace_id,
+                        model_step_seq,
+                        status=STEP_FAILED,
+                        error=str(exc),
+                    )
                 return _TurnResult(
                     reply="抱歉，当前上下文内容超出模型最大长度限制，建议开启新会话或精简输入/附件后重试。",
                     tools_used=tools_used,
                     tool_chain=tool_chain,
                     reasoning_content="\n\n".join(reasoning_chunks),
                 )
+            except Exception as exc:
+                if model_step_seq:
+                    self.reliability.update_turn_step(
+                        trace_id,
+                        model_step_seq,
+                        status=STEP_FAILED,
+                        error=str(exc),
+                    )
+                raise
 
             step_reasoning = (getattr(response, "reasoning_content", None) or "").strip()
+            if model_step_seq:
+                self.reliability.update_turn_step(
+                    trace_id,
+                    model_step_seq,
+                    status=STEP_SUCCEEDED,
+                    payload={
+                        "iteration": iteration,
+                        "content": response.content or "",
+                        "tool_calls": [
+                            {
+                                "id": call.id,
+                                "name": call.name,
+                                "arguments": dict(call.arguments),
+                            }
+                            for call in (response.tool_calls or [])
+                        ],
+                        "reasoning_content": step_reasoning,
+                    },
+                )
             if step_reasoning:
                 reasoning_chunks.append(step_reasoning)
             self._record_model_usage(
@@ -746,6 +1135,28 @@ class AgentLoop:
                     "tool_calls": calls_payload,
                 }
             )
+            tool_step_seqs: dict[str, int] = {}
+            if trace_id:
+                for call in response.tool_calls:
+                    arguments_json = json.dumps(
+                        call.arguments, sort_keys=True, ensure_ascii=False, default=str
+                    )
+                    step = self.reliability.append_turn_step(
+                        trace_id,
+                        kind=STEP_TOOL,
+                        status=STEP_PENDING,
+                        call_id=call.id,
+                        tool_name=call.name,
+                        arguments_hash=hashlib.sha256(
+                            arguments_json.encode("utf-8")
+                        ).hexdigest(),
+                        idempotency_key=f"{trace_id}:{iteration}:{call.id}",
+                        payload={
+                            "arguments": dict(call.arguments),
+                            "iteration": iteration,
+                        },
+                    )
+                    tool_step_seqs[call.id] = step.seq
             self._checkpoint_task(
                 trace_id,
                 phase="tool_execution",
@@ -755,10 +1166,23 @@ class AgentLoop:
                 tool_chain=tool_chain,
             )
 
-            async def execute_call(call: Any) -> tuple[str, int, str, bool]:
+            current_taint = tainted_by_untrusted
+
+            async def execute_call(call: Any) -> tuple[str, str, str, int, str, bool, str]:
                 started = time.perf_counter()
+                step_seq = tool_step_seqs.get(call.id, 0)
+                if step_seq:
+                    self.reliability.update_turn_step(
+                        trace_id,
+                        step_seq,
+                        status=STEP_RUNNING,
+                        payload={
+                            "arguments": dict(call.arguments),
+                            "iteration": iteration,
+                        },
+                    )
                 needs_confirm = self._tool_requires_confirmation(
-                    call.name, taint_escalated=tainted_by_untrusted
+                    call.name, taint_escalated=current_taint
                 )
                 result = await self._execute_tool(
                     call.name,
@@ -766,21 +1190,61 @@ class AgentLoop:
                     session_key=message.session_key,
                     channel=message.channel,
                     chat_id=message.chat_id,
-                    taint_escalated=tainted_by_untrusted,
+                    taint_escalated=current_taint,
                 )
                 elapsed_ms = int((time.perf_counter() - started) * 1000)
                 if needs_confirm:
-                    status = "awaiting_confirmation"
+                    execution_status = "awaiting_confirmation"
                 elif "执行超时" in result:
-                    status = "timeout"
+                    execution_status = "timeout"
                 elif any(
                     marker in result
                     for marker in ("错误:", "失败：", "未执行：", "执行出错:")
                 ):
-                    status = "failed"
+                    execution_status = "failed"
                 else:
-                    status = "succeeded"
-                return result, elapsed_ms, status, needs_confirm
+                    execution_status = "succeeded"
+                safe_result = redact_secrets(result)
+                bounded_result = _truncate_tool_result(safe_result)
+                prompt_tool_content = wrap_untrusted_tool_output(
+                    call.name, bounded_result
+                )
+                operation_id = ""
+                if needs_confirm:
+                    pending = self.reliability.get_pending_operation(
+                        message.session_key
+                    )
+                    if pending is not None:
+                        operation_id = pending.operation_id
+                if step_seq:
+                    if needs_confirm:
+                        step_status = STEP_AWAITING_CONFIRMATION
+                    elif execution_status in {"timeout", "failed"}:
+                        step_status = STEP_FAILED
+                    else:
+                        step_status = STEP_SUCCEEDED
+                    self.reliability.update_turn_step(
+                        trace_id,
+                        step_seq,
+                        status=step_status,
+                        operation_id=operation_id,
+                        payload={
+                            "arguments": dict(call.arguments),
+                            "content": prompt_tool_content,
+                            "result": safe_result,
+                            "duration_ms": elapsed_ms,
+                            "iteration": iteration,
+                        },
+                    )
+                return (
+                    result,
+                    safe_result,
+                    prompt_tool_content,
+                    elapsed_ms,
+                    execution_status,
+                    needs_confirm,
+                    operation_id,
+                )
 
             results = await asyncio.gather(
                 *(execute_call(call) for call in response.tool_calls)
@@ -789,14 +1253,17 @@ class AgentLoop:
             chain_calls: list[dict[str, Any]] = []
             confirmation_reply: str | None = None
             for call, execution in zip(response.tool_calls, results, strict=True):
-                result, elapsed_ms, execution_status, needs_confirm = execution
+                (
+                    result,
+                    safe_result,
+                    prompt_tool_content,
+                    elapsed_ms,
+                    execution_status,
+                    needs_confirm,
+                    operation_id,
+                ) = execution
                 if call.name in {"web_fetch", "web_search"} or call.name.startswith("mcp_"):
                     tainted_by_untrusted = True
-                safe_result = redact_secrets(result)
-                bounded_result = _truncate_tool_result(safe_result)
-                prompt_tool_content = wrap_untrusted_tool_output(
-                    call.name, bounded_result
-                )
                 tools_used.append(call.name)
                 step_names.append(call.name)
                 messages.append(
@@ -806,13 +1273,6 @@ class AgentLoop:
                         "content": prompt_tool_content,
                     }
                 )
-                operation_id = ""
-                if needs_confirm:
-                    pending = self.reliability.get_pending_operation(
-                        message.session_key
-                    )
-                    if pending is not None:
-                        operation_id = pending.operation_id
                 chain_calls.append(
                     {
                         "call_id": call.id,
@@ -1274,6 +1734,7 @@ class AgentLoop:
             reply=reply,
             tools_used=list(tools_used),
             tool_chain=tool_chain,
+            trace_id=self._trace_id(message),
         )
         await self._lifecycle.run_after_turn(
             channel=message.channel,
@@ -1299,6 +1760,12 @@ class AgentLoop:
                 phase="completed",
                 checkpoint={},
                 tool_chain=tool_chain,
+            )
+            self.reliability.append_turn_step(
+                trace_id,
+                kind=STEP_FINAL,
+                status=STEP_SUCCEEDED,
+                payload={"reply": reply},
             )
             metadata["trace_id"] = trace_id
         outbound = OutboundMessage(
@@ -1522,15 +1989,47 @@ class AgentLoop:
         tools_used: list[str],
         tool_chain: list[dict[str, Any]],
         reasoning_content: str = "",
+        trace_id: str = "",
     ) -> None:
+        # A turn may be cancelled after persistence but before the task status
+        # update.  Append only the missing half instead of duplicating the turn.
+        if trace_id:
+            user_persisted = any(
+                msg.get("trace_id") == trace_id and msg.get("role") == "user"
+                for msg in session.messages
+            )
+            assistant_persisted = any(
+                msg.get("trace_id") == trace_id and msg.get("role") == "assistant"
+                for msg in session.messages
+            )
+            if user_persisted and assistant_persisted:
+                return
+        else:
+            user_persisted = assistant_persisted = False
         start = len(session.messages)
-        session.add_message("user", message.content, media=message.media or None)
+        if not user_persisted:
+            user_extra: dict[str, Any] = {}
+            if trace_id:
+                user_extra["trace_id"] = trace_id
+            session.add_message(
+                "user",
+                message.content,
+                media=message.media or None,
+                **user_extra,
+            )
+        if assistant_persisted:
+            await self.session_manager.append_messages(
+                session, session.messages[start:]
+            )
+            return
         extra_kwargs: dict[str, Any] = {
             "tools_used": list(tools_used),
             "tool_chain": list(tool_chain),
         }
         if reasoning_content:
             extra_kwargs["reasoning_content"] = reasoning_content
+        if trace_id:
+            extra_kwargs["trace_id"] = trace_id
         session.add_message("assistant", reply, **extra_kwargs)
         await self.session_manager.append_messages(session, session.messages[start:])
 
@@ -1644,6 +2143,10 @@ class AgentLoop:
         trace_id = self._trace_id(message)
         if not trace_id:
             return
+        try:
+            self.reliability.finalize_interrupted_steps(trace_id, error=error)
+        except Exception:
+            logger.exception("Failed to finalize interrupted steps trace_id=%s", trace_id)
         try:
             self.reliability.update_task_run(
                 trace_id,

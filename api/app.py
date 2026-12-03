@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from agent.runtime import AgentRuntime
+from agent.looping.resume import ResumeBlockedError, build_resume_plan
 from api.governance import (
     SlidingWindowRateLimiter,
     cleanup_expired_attachments,
@@ -88,6 +89,7 @@ from api.models import (
     TaskRunListResponse,
     TaskRunSummary,
     TaskResumeResponse,
+    TaskStepSummary,
     ToolUsageStat,
     ToolTraceItem,
     KnowledgeDocument,
@@ -194,7 +196,16 @@ def _chat_response(
     )
 
 
-def _task_summary(record: Any) -> TaskRunSummary:
+def _task_summary(record: Any, store: Any | None = None) -> TaskRunSummary:
+    resumable = False
+    resume_reason = ""
+    if store is not None:
+        try:
+            plan = build_resume_plan(store.list_turn_steps(record.trace_id))
+            resumable = plan.resumable
+            resume_reason = plan.reason
+        except Exception:
+            resume_reason = "无法读取任务步骤"
     return TaskRunSummary(
         trace_id=record.trace_id,
         session_id=record.session_key.split(":", 1)[-1],
@@ -206,6 +217,23 @@ def _task_summary(record: Any) -> TaskRunSummary:
         created_at=record.created_at,
         updated_at=record.updated_at,
         completed_at=record.completed_at,
+        resumable=resumable,
+        resume_reason=resume_reason,
+        user_preview=(record.user_content or "")[:300],
+    )
+
+
+def _task_step(step: Any) -> TaskStepSummary:
+    return TaskStepSummary(
+        seq=step.seq,
+        kind=step.kind,
+        status=step.status,
+        call_id=step.call_id,
+        tool_name=step.tool_name,
+        operation_id=step.operation_id,
+        error=step.error,
+        started_at=step.started_at,
+        finished_at=step.finished_at,
     )
 
 
@@ -1068,7 +1096,9 @@ def create_app(
             session_key=f"api:{session_id}",
             limit=max(1, min(limit, 500)),
         )
-        return TaskRunListResponse(tasks=[_task_summary(record) for record in records])
+        return TaskRunListResponse(
+            tasks=[_task_summary(record, store) for record in records]
+        )
 
     @application.get(
         "/v1/tasks/{trace_id}",
@@ -1090,11 +1120,13 @@ def create_app(
         record = store.get_task_run(trace_id)
         if record is None or record.session_key != f"api:{session_id}":
             raise HTTPException(status_code=404, detail="Task trace not found")
-        summary = _task_summary(record)
+        summary = _task_summary(record, store)
+        steps = [_task_step(step) for step in store.list_turn_steps(trace_id)]
         return TaskRunDetailResponse(
             **summary.model_dump(),
             user_content=record.user_content,
             checkpoint=dict(record.checkpoint),
+            steps=steps,
         )
 
     @application.post(
@@ -1141,6 +1173,62 @@ def create_app(
         except (TimeoutError, asyncio.TimeoutError) as exc:
             raise HTTPException(status_code=504, detail="Agent response timeout") from exc
         return _chat_response(runtime=runtime, request_id=request_id, session_id=session_id, outbound=outbound, started=started)
+
+    @application.post(
+        "/v1/tasks/{trace_id}/continue",
+        response_model=ChatResponse,
+        tags=["tasks"],
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def continue_task(
+        trace_id: str,
+        request: Request,
+        session_id: str = Query(min_length=1, max_length=128),
+        timeout_seconds: float = Query(default=120.0, ge=1.0, le=300.0),
+        mode: str = Query(default="balanced", pattern="^(fast|balanced|deep)$"),
+    ) -> ChatResponse:
+        """Continue an interrupted task from its last committed step."""
+        runtime = request.app.state.runtime
+        store = _reliability_store(runtime)
+        record = store.get_task_run(trace_id) if store is not None else None
+        if record is None or record.session_key != f"api:{session_id}":
+            raise HTTPException(status_code=404, detail="Task trace not found")
+        if record.status not in {
+            TASK_CANCELLED,
+            TASK_FAILED,
+            TASK_INTERRUPTED,
+            TASK_NEEDS_REVIEW,
+        }:
+            raise HTTPException(status_code=409, detail="当前任务状态不支持继续")
+        plan = build_resume_plan(store.list_turn_steps(trace_id))
+        if not plan.resumable:
+            raise HTTPException(status_code=409, detail=plan.reason)
+        request_resume = getattr(runtime.api_channel, "request_resume", None)
+        if request_resume is None:
+            raise HTTPException(
+                status_code=503, detail="Resume channel is unavailable"
+            )
+        started = time.perf_counter()
+        try:
+            request_id, outbound = await request_resume(
+                session_id=session_id,
+                resume_trace_id=trace_id,
+                content=record.user_content,
+                sender_id="dashboard",
+                timeout=timeout_seconds,
+                mode=mode,
+            )
+        except ResumeBlockedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (TimeoutError, asyncio.TimeoutError) as exc:
+            raise HTTPException(status_code=504, detail="Agent response timeout") from exc
+        return _chat_response(
+            runtime=runtime,
+            request_id=request_id,
+            session_id=session_id,
+            outbound=outbound,
+            started=started,
+        )
 
     @application.post(
         "/v1/sessions",

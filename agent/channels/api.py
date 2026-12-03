@@ -40,6 +40,7 @@ class ApiChannel:
         timeout: float = 120.0,
         mode: str = "balanced",
         media: list[str] | None = None,
+        resume_trace_id: str = "",
     ) -> tuple[str, OutboundMessage]:
         """Submit one turn and wait for its final outbound message.
 
@@ -63,7 +64,16 @@ class ApiChannel:
                 chat_id=request_id,
                 content=content,
                 media=list(media or []),
-                metadata={"request_id": request_id, "session_id": session_id, "mode": mode},
+                metadata={
+                    "request_id": request_id,
+                    "session_id": session_id,
+                    "mode": mode,
+                    **(
+                        {"_resume_trace_id": resume_trace_id}
+                        if resume_trace_id
+                        else {}
+                    ),
+                },
                 session_key_override=session_key,
             )
             await self._bus.publish_inbound(inbound)
@@ -73,6 +83,26 @@ class ApiChannel:
                 return request_id, outbound
             finally:
                 self._pending.pop(request_id, None)
+
+    async def request_resume(
+        self,
+        *,
+        session_id: str,
+        resume_trace_id: str,
+        content: str,
+        sender_id: str | None = None,
+        timeout: float = 120.0,
+        mode: str = "balanced",
+    ) -> tuple[str, OutboundMessage]:
+        """Re-submit an interrupted turn while keeping its trace id."""
+        return await self.request(
+            session_id=session_id,
+            content=content,
+            sender_id=sender_id,
+            timeout=timeout,
+            mode=mode,
+            resume_trace_id=resume_trace_id,
+        )
 
     async def request_stream(
         self,

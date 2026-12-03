@@ -91,3 +91,29 @@ async def test_api_channel_streams_events_before_final_response() -> None:
     ]
     assert received[-1][1]["outbound"].content == "hello"
     assert channel.pending_count == 0
+
+
+@pytest.mark.asyncio
+async def test_api_channel_request_resume_carries_trace_id() -> None:
+    bus = MessageBus()
+    channel = ApiChannel(bus)
+    task = asyncio.create_task(
+        channel.request_resume(
+            session_id="alice",
+            resume_trace_id="trace-123",
+            sender_id=None,
+            content="hello",
+            timeout=1,
+        )
+    )
+    inbound = await bus.consume_inbound()
+    assert inbound.metadata["_resume_trace_id"] == "trace-123"
+    await channel.send(
+        OutboundMessage(
+            channel="api",
+            chat_id=inbound.chat_id,
+            content="resumed",
+        )
+    )
+    _, outbound = await task
+    assert outbound.content == "resumed"

@@ -32,6 +32,28 @@ TASK_CANCELLED = "CANCELLED"
 TASK_INTERRUPTED = "INTERRUPTED"
 TASK_NEEDS_REVIEW = "NEEDS_REVIEW"
 
+# Turn step ledger.  PENDING means the step was planned but had not started when
+# the process stopped, so it is safe to execute on resume.  RUNNING/UNKNOWN
+# means the side effect may have happened and must be reviewed.
+STEP_PENDING = "PENDING"
+STEP_RUNNING = "RUNNING"
+STEP_SUCCEEDED = "SUCCEEDED"
+STEP_FAILED = "FAILED"
+STEP_UNKNOWN = "UNKNOWN"
+STEP_AWAITING_CONFIRMATION = "AWAITING_CONFIRMATION"
+
+STEP_USER = "user"
+STEP_CONTEXT = "context"
+STEP_MODEL = "model_call"
+STEP_TOOL = "tool_call"
+STEP_FINAL = "final"
+STEP_RESUME = "resume"
+
+TERMINAL_STEP_STATUSES = frozenset(
+    {STEP_SUCCEEDED, STEP_FAILED, STEP_UNKNOWN, STEP_AWAITING_CONFIRMATION}
+)
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -71,6 +93,25 @@ class TaskRunRecord:
     created_at: str
     updated_at: str
     completed_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class TurnStepRecord:
+    """One committed or in-flight step of an Agent turn."""
+
+    trace_id: str
+    seq: int
+    kind: str
+    status: str
+    call_id: str
+    tool_name: str
+    arguments_hash: str
+    idempotency_key: str
+    operation_id: str
+    payload: dict[str, Any]
+    error: str
+    started_at: str
+    finished_at: str | None
 
 
 class ReliabilityStore:
@@ -144,6 +185,26 @@ class ReliabilityStore:
                 ON task_runs(session_key, updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_task_runs_status
                 ON task_runs(status, updated_at);
+
+                CREATE TABLE IF NOT EXISTS turn_steps (
+                    trace_id TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    call_id TEXT NOT NULL DEFAULT '',
+                    tool_name TEXT NOT NULL DEFAULT '',
+                    arguments_hash TEXT NOT NULL DEFAULT '',
+                    idempotency_key TEXT NOT NULL DEFAULT '',
+                    operation_id TEXT NOT NULL DEFAULT '',
+                    payload_json TEXT NOT NULL DEFAULT '{}',
+                    error TEXT NOT NULL DEFAULT '',
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    PRIMARY KEY (trace_id, seq)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_turn_steps_trace
+                ON turn_steps(trace_id, seq);
 
                 CREATE TABLE IF NOT EXISTS model_usage (
                     usage_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -505,6 +566,151 @@ class ReliabilityStore:
             ).fetchall()
         return [self._task_from_row(row) for row in rows]
 
+    def append_turn_step(
+        self,
+        trace_id: str,
+        *,
+        kind: str,
+        status: str = STEP_PENDING,
+        call_id: str = "",
+        tool_name: str = "",
+        arguments_hash: str = "",
+        idempotency_key: str = "",
+        operation_id: str = "",
+        payload: dict[str, Any] | None = None,
+        error: str = "",
+    ) -> TurnStepRecord:
+        """Append one ordered step to a turn's durable execution ledger."""
+        now = _now()
+        payload_json = json.dumps(payload or {}, ensure_ascii=False, default=str)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM turn_steps WHERE trace_id = ?",
+                (trace_id,),
+            ).fetchone()
+            seq = int(row["next_seq"] if row is not None else 1)
+            self._conn.execute(
+                """
+                INSERT INTO turn_steps (
+                    trace_id, seq, kind, status, call_id, tool_name,
+                    arguments_hash, idempotency_key, operation_id, payload_json, error,
+                    started_at, finished_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    trace_id,
+                    seq,
+                    kind,
+                    status,
+                    call_id,
+                    tool_name,
+                    arguments_hash,
+                    idempotency_key,
+                    operation_id,
+                    payload_json,
+                    error[:4000],
+                    now,
+                    None if status in {STEP_PENDING, STEP_RUNNING} else now,
+                ),
+            )
+            self._conn.commit()
+            step_row = self._conn.execute(
+                "SELECT * FROM turn_steps WHERE trace_id = ? AND seq = ?",
+                (trace_id, seq),
+            ).fetchone()
+        if step_row is None:  # pragma: no cover - SQLite invariant
+            raise RuntimeError("写入 turn step 失败")
+        return self._step_from_row(step_row)
+
+    def update_turn_step(
+        self,
+        trace_id: str,
+        seq: int,
+        *,
+        status: str,
+        payload: dict[str, Any] | None = None,
+        error: str | None = None,
+        operation_id: str = "",
+    ) -> TurnStepRecord:
+        """Update an existing step; terminal statuses close ``finished_at``."""
+        now = _now()
+        assignments = ["status = ?"]
+        params: list[Any] = [status]
+        if payload is not None:
+            assignments.append("payload_json = ?")
+            params.append(json.dumps(payload, ensure_ascii=False, default=str))
+        if error is not None:
+            assignments.append("error = ?")
+            params.append(str(error)[:4000])
+        if operation_id:
+            assignments.append("operation_id = ?")
+            params.append(operation_id)
+        if status in TERMINAL_STEP_STATUSES:
+            assignments.append("finished_at = COALESCE(finished_at, ?)")
+            params.append(now)
+        params.extend([trace_id, int(seq)])
+        with self._lock:
+            cursor = self._conn.execute(
+                f"UPDATE turn_steps SET {', '.join(assignments)} "
+                "WHERE trace_id = ? AND seq = ?",
+                tuple(params),
+            )
+            self._conn.commit()
+            if cursor.rowcount == 0:
+                raise KeyError(f"未知 turn step: {trace_id}#{seq}")
+            row = self._conn.execute(
+                "SELECT * FROM turn_steps WHERE trace_id = ? AND seq = ?",
+                (trace_id, int(seq)),
+            ).fetchone()
+        if row is None:  # pragma: no cover - SQLite invariant
+            raise RuntimeError("读取 turn step 失败")
+        return self._step_from_row(row)
+
+    def list_turn_steps(self, trace_id: str) -> list[TurnStepRecord]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM turn_steps WHERE trace_id = ? ORDER BY seq ASC",
+                (trace_id,),
+            ).fetchall()
+        return [self._step_from_row(row) for row in rows]
+
+    def finalize_interrupted_steps(self, trace_id: str, *, error: str = "") -> int:
+        """Mark in-flight steps as UNKNOWN; PENDING steps stay resumable."""
+        now = _now()
+        with self._lock:
+            cursor = self._conn.execute(
+                """
+                UPDATE turn_steps
+                SET status = ?, error = CASE WHEN error = '' THEN ? ELSE error END,
+                    finished_at = COALESCE(finished_at, ?)
+                WHERE trace_id = ? AND status = ?
+                """,
+                (STEP_UNKNOWN, error[:4000], now, trace_id, STEP_RUNNING),
+            )
+            self._conn.commit()
+            return int(cursor.rowcount or 0)
+
+    def reset_task_for_resume(self, trace_id: str) -> TaskRunRecord:
+        """Reopen a terminal task for a continue operation."""
+        now = _now()
+        with self._lock:
+            cursor = self._conn.execute(
+                """
+                UPDATE task_runs
+                SET status = ?, phase = ?, error = '', completed_at = NULL,
+                    updated_at = ?
+                WHERE trace_id = ?
+                """,
+                (TASK_RUNNING, "resuming", now, trace_id),
+            )
+            self._conn.commit()
+        if cursor.rowcount == 0:
+            raise KeyError(f"未知任务追踪: {trace_id}")
+        record = self.get_task_run(trace_id)
+        if record is None:  # pragma: no cover - SQLite invariant
+            raise RuntimeError("任务追踪状态更新失败")
+        return record
+
     def finish_operation(
         self,
         operation_id: str,
@@ -811,6 +1017,28 @@ class ReliabilityStore:
         )
 
     @staticmethod
+    def _step_from_row(row: sqlite3.Row) -> TurnStepRecord:
+        try:
+            payload = json.loads(str(row["payload_json"] or "{}"))
+        except json.JSONDecodeError:
+            payload = {}
+        return TurnStepRecord(
+            trace_id=str(row["trace_id"]),
+            seq=int(row["seq"]),
+            kind=str(row["kind"]),
+            status=str(row["status"]),
+            call_id=str(row["call_id"] or ""),
+            tool_name=str(row["tool_name"] or ""),
+            arguments_hash=str(row["arguments_hash"] or ""),
+            idempotency_key=str(row["idempotency_key"] or ""),
+            operation_id=str(row["operation_id"] or ""),
+            payload=payload if isinstance(payload, dict) else {},
+            error=str(row["error"] or ""),
+            started_at=str(row["started_at"]),
+            finished_at=str(row["finished_at"]) if row["finished_at"] else None,
+        )
+
+    @staticmethod
     def _task_from_row(row: sqlite3.Row) -> TaskRunRecord:
         try:
             checkpoint = json.loads(str(row["checkpoint_json"] or "{}"))
@@ -857,4 +1085,17 @@ __all__ = [
     "TASK_RUNNING",
     "TASK_SUCCEEDED",
     "TaskRunRecord",
+    "TurnStepRecord",
+    "STEP_AWAITING_CONFIRMATION",
+    "STEP_CONTEXT",
+    "STEP_FAILED",
+    "STEP_FINAL",
+    "STEP_MODEL",
+    "STEP_PENDING",
+    "STEP_RESUME",
+    "STEP_RUNNING",
+    "STEP_SUCCEEDED",
+    "STEP_TOOL",
+    "STEP_UNKNOWN",
+    "STEP_USER",
 ]

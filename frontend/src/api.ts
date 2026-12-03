@@ -325,6 +325,14 @@ export function resumeTask(traceId: string, sessionId: string, apiKey: string, m
   );
 }
 
+export function continueTask(traceId: string, sessionId: string, apiKey: string, mode = "balanced"): Promise<ChatResponse> {
+  return request<ChatResponse>(
+    `/v1/tasks/${encodeURIComponent(traceId)}/continue?session_id=${encodeURIComponent(sessionId)}&mode=${encodeURIComponent(mode)}`,
+    apiKey,
+    { method: "POST" }
+  );
+}
+
 export function searchSessions(query: string, apiKey: string): Promise<SearchResponse> {
   return request<SearchResponse>(`/v1/search?q=${encodeURIComponent(query)}&limit=30`, apiKey);
 }

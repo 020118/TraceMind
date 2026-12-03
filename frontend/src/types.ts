@@ -62,11 +62,27 @@ export interface TaskRunSummary {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
+  resumable?: boolean;
+  resume_reason?: string;
+  user_preview?: string;
+}
+
+export interface TaskStep {
+  seq: number;
+  kind: string;
+  status: string;
+  call_id: string;
+  tool_name: string;
+  operation_id: string;
+  error: string;
+  started_at: string;
+  finished_at: string | null;
 }
 
 export interface TaskRunDetail extends TaskRunSummary {
   user_content: string;
   checkpoint: Record<string, unknown>;
+  steps?: TaskStep[];
 }
 
 export interface SessionMessage {

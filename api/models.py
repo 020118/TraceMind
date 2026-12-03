@@ -108,6 +108,18 @@ class SessionListResponse(BaseModel):
     sessions: list[SessionSummary] = Field(default_factory=list)
 
 
+class TaskStepSummary(BaseModel):
+    seq: int
+    kind: str
+    status: str
+    call_id: str = ""
+    tool_name: str = ""
+    operation_id: str = ""
+    error: str = ""
+    started_at: str = ""
+    finished_at: str | None = None
+
+
 class TaskRunSummary(BaseModel):
     trace_id: str
     session_id: str
@@ -119,6 +131,9 @@ class TaskRunSummary(BaseModel):
     created_at: str
     updated_at: str
     completed_at: str | None = None
+    resumable: bool = False
+    resume_reason: str = ""
+    user_preview: str = ""
 
 
 class TaskRunListResponse(BaseModel):
@@ -128,6 +143,7 @@ class TaskRunListResponse(BaseModel):
 class TaskRunDetailResponse(TaskRunSummary):
     user_content: str
     checkpoint: dict[str, Any] = Field(default_factory=dict)
+    steps: list[TaskStepSummary] = Field(default_factory=list)
 
 
 class TaskResumeResponse(BaseModel):

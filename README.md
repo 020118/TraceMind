@@ -195,7 +195,8 @@ npm run dev
 | `POST /v1/operations/{operation_id}/confirm` | 确认待执行的破坏性操作 |
 | `POST /v1/operations/{operation_id}/cancel` | 取消待执行操作 |
 | `GET /v1/sessions/{session_id}/tasks` | 查询会话最近的任务状态、阶段和工具链 |
-| `GET /v1/tasks/{trace_id}?session_id=...` | 查询单次任务的完整 trace 与最近 checkpoint |
+| `GET /v1/tasks/{trace_id}?session_id=...` | 查询单次任务的完整 trace、checkpoint 与步骤账本 |
+| `POST /v1/tasks/{trace_id}/continue?session_id=...` | 从最后一条已提交步骤继续执行；不确定副作用返回 409 |
 | `GET /v1/rag/metrics` | Qdrant 与 SQLite shadow evaluation 指标 |
 
 普通请求示例：
@@ -218,6 +219,19 @@ Web 控制台现在支持上传资料并立即建立 RAG 索引、移除知识�
 每次 `/v1/chat` 成功响应都会返回唯一的 `trace_id`。Agent 在首次模型调用前创建任务记录，在等待模型、执行工具和继续推理前保存 checkpoint；可以用上面的两个任务接口查询执行进度、工具链和失败原因。任务记录保存在 workspace 下 `.agent_state/reliability.db` 的 `task_runs` 表中。
 
 如果进程在一轮任务中途退出，启动时不会盲目重放整轮对话（工具可能有重复副作用），而是把仍处于 `RUNNING` 的任务标为 `NEEDS_REVIEW`，保留最后 checkpoint 供人工检查。已经进入删除 journal 的确认/执行阶段的操作仍按既有的 operation recovery 规则处理。
+
+### 断点续跑
+
+每一轮任务在 `turn_steps` 表中按顺序记录 `user`、`context`、`model_call`、`tool_call`、`final` 步骤。工具调用在开始前写 `PENDING`，执行时改成 `RUNNING`，结束后写 `SUCCEEDED/FAILED`。中断时，仍在 `RUNNING` 的步骤标记为 `UNKNOWN`，`PENDING` 步骤保留。
+
+`POST /v1/tasks/{trace_id}/continue` 会从账本重建消息：
+
+- 已成功的模型调用和工具结果直接复用，不重复执行；
+- `PENDING` 工具只执行一次；
+- 存在 `RUNNING/UNKNOWN` 工具时拒绝自动续跑并返回 409，避免重复副作用；
+- 旧的 `/resume` 仍然是从原始用户消息重新生成，不会复用已完成步骤。
+
+前端在打开会话时会查询最近任务，展示“继续执行 / 重新生成”入口。
 
 ---
 
