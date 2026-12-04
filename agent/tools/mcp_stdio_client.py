@@ -27,6 +27,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 from typing import Any
 
@@ -88,6 +90,13 @@ class MCPStdioProxyTool(BaseTool):
         return f"MCPStdioProxyTool(name={self.name!r})"
 
 
+def _unwrap_tool_value(value: Any) -> Any:
+    """FastMCP wraps a tool's return value as ``{"result": value}``."""
+    if isinstance(value, dict) and set(value.keys()) == {"result"}:
+        return value["result"]
+    return value
+
+
 def _extract_text(item: Any) -> str:
     """从 MCP content item 中提取文本"""
     if hasattr(item, "text"):
@@ -113,8 +122,10 @@ class MCPStdioServer:
 
     def __init__(self) -> None:
         self._session: ClientSession | None = None
-        self._ctx = None  # 持有 stdio_client 的 context manager
-        self._read_write = None
+        self._runner_task: asyncio.Task[None] | None = None
+        self._ready_event = asyncio.Event()
+        self._stop_event = asyncio.Event()
+        self._startup_error: BaseException | None = None
 
     @classmethod
     async def create(
@@ -122,41 +133,61 @@ class MCPStdioServer:
         command: str,
         args: list[str] | None = None,
         env: dict[str, str] | None = None,
+        cwd: str | None = None,
     ) -> MCPStdioServer:
-        """创建并初始化 MCP 连接
+        """创建并初始化 MCP 连接。
 
-        参数:
-            command: 可执行命令，如 "uvx"
-            args:    命令行参数，如 ["amap-mcp-server"]
-            env:     环境变量，如 {"AMAP_MAPS_API_KEY": "xxx"}
+        stdio_client / ClientSession 使用 anyio task group，进入和退出必须
+        发生在同一个 task 中；因此这里用一个长期运行的 runner task 持有
+        上下文，调用方只持有 session 引用。
         """
         self = cls()
         server_params = StdioServerParameters(
             command=command,
             args=args or [],
             env=env,
+            cwd=cwd,
         )
-
-        # 进入 stdio_client 上下文，建立子进程连接
-        ctx = stdio_client(server_params)
-        self._ctx = ctx
-        read, write = await ctx.__aenter__()  # 这里手动调__aenter__的作用是创建子进程，如果使用async with在退出时自动关闭资源，而我们需要在Agent在运行的整个过程中保持连接所以手动进入上下文，手动控制退出时机
-        self._read_write = (read, write)
-
-        # 创建并初始化 MCP 会话
-        session = await ClientSession(read, write).__aenter__()  # 这里手动调__aenter__的作用是创建session会话，手动创建原因如上
-        self._session = session
-        await session.initialize()
-
-
-
-        server_info = session.server_capabilities or {}
-        logger.info(
-            "MCP Server 已连接: %s %s | %s",
-            command, " ".join(args or []),
-            server_info,
+        self._runner_task = asyncio.create_task(
+            self._run_stdio(server_params, command, args or []),
+            name=f"mcp-stdio:{command}",
         )
+        await self._ready_event.wait()
+        if self._startup_error is not None:
+            error = self._startup_error
+            try:
+                await self._runner_task
+            except BaseException:
+                pass
+            raise RuntimeError(f"MCP Server 初始化失败: {error}") from error
         return self
+
+    async def _run_stdio(
+        self,
+        server_params: StdioServerParameters,
+        command: str,
+        args: list[str],
+    ) -> None:
+        try:
+            async with stdio_client(server_params) as (read, write):
+                async with ClientSession(read, write) as session:
+                    init_result = await session.initialize()
+                    self._session = session
+                    server_info = getattr(init_result, "serverInfo", None) or {}
+                    logger.info(
+                        "MCP Server 已连接: %s %s | %s",
+                        command,
+                        " ".join(args),
+                        server_info,
+                    )
+                    self._ready_event.set()
+                    await self._stop_event.wait()
+        except BaseException as exc:
+            self._startup_error = exc
+            self._ready_event.set()
+            raise
+        finally:
+            self._session = None
 
     async def list_tools(self) -> list[dict]:
         """获取 MCP Server 的所有工具定义"""
@@ -178,6 +209,37 @@ class MCPStdioServer:
         except Exception as e:
             logger.exception("MCP list_tools 失败")
             return []
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> Any:
+        """调用 MCP 工具并返回结构化结果。
+
+        - 优先返回 ``structuredContent``；
+        - 否则拼接 text content，并尝试按 JSON 解析；
+        - ``isError`` 时抛出 RuntimeError，让上层连接池重连/记录。
+        """
+        if self._session is None:
+            raise RuntimeError("MCP Server 未初始化")
+        call = self._session.call_tool(name, arguments or {})
+        result = await asyncio.wait_for(call, timeout=timeout) if timeout else await call
+        if getattr(result, "isError", False):
+            texts = [_extract_text(item) for item in (result.content or [])]
+            raise RuntimeError("; ".join(texts) or f"MCP tool failed: {name}")
+        structured = getattr(result, "structuredContent", None)
+        if structured is not None:
+            return _unwrap_tool_value(structured)
+        text = "\n".join(_extract_text(item) for item in (result.content or []))
+        if not text:
+            return ""
+        try:
+            return _unwrap_tool_value(json.loads(text))
+        except (json.JSONDecodeError, TypeError):
+            return text
 
     async def register_tools(
         self,
@@ -226,27 +288,23 @@ class MCPStdioServer:
         return count
 
     async def close(self) -> None:
-        """关闭 MCP 连接，终止子进程"""
-        errors = []
-
-        if self._session:
-            try:
-                await self._session.__aexit__(None, None, None)
-            except Exception as e:
-                errors.append(f"session关闭失败: {e}")
+        """关闭 MCP 连接，终止子进程。"""
+        task = self._runner_task
+        if task is None:
+            return
+        self._stop_event.set()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except BaseException as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            if self._startup_error is None:
+                logger.warning("MCP Server 关闭时出现错误: %s", exc)
+        finally:
+            self._runner_task = None
             self._session = None
-
-        if self._ctx:
-            try:
-                await self._ctx.__aexit__(None, None, None)
-            except Exception as e:
-                errors.append(f"子进程关闭失败: {e}")
-            self._ctx = None
-            self._read_write = None
-
-        if errors:
-            logger.warning("MCP Server 关闭时出现错误: %s", "; ".join(errors))
-        else:
             logger.info("MCP Server 已关闭")
 
     async def __aenter__(self) -> MCPStdioServer:

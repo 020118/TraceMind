@@ -1,0 +1,30 @@
+{
+  "sources": [
+    {
+      "server": "health",
+      "channel": "context",
+      "get_tool": "get_context",
+      "enabled": true
+    },
+    {
+      "server": "health",
+      "channel": "alert",
+      "get_tool": "get_proactive_events",
+      "ack_tool": "ack_event",
+      "enabled": true
+    },
+    {
+      "server": "email",
+      "channel": "context",
+      "get_tool": "get_context",
+      "enabled": true
+    },
+    {
+      "server": "email",
+      "channel": "alert",
+      "get_tool": "get_proactive_events",
+      "ack_tool": "ack_event",
+      "enabled": true
+    }
+  ]
+}
