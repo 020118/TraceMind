@@ -320,5 +320,6 @@ RAG 还提供独立的离线质量评测：`python -m eval.rag_quality` 会在�
 
 - `PROACTIVE_MODULE_DESIGN.md`：主动 Agent 模块与边界设计
 - `MCP_PROACTIVE_SETUP.md`：主动 MCP 数据源、`mcp_servers.json` 与 `proactive_sources.json` 配置
+- `mail/README.md`：Gmail 只读 Connector 与 Email MCP Server
 - `frontend/README.md`：前端本地开发与 Docker 运行方式
 - `eval/README.md`：离线评测集、A/B 实验与可复现运行方式

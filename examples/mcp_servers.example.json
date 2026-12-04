@@ -8,9 +8,10 @@
       }
     },
     "email": {
-      "command": ["python", "-m", "email_mcp"],
+      "command": ["python", "-m", "mail.mcp_server"],
+      "cwd": "/absolute/path/to/TraceMind",
       "env": {
-        "EMAIL_DB": "/absolute/path/to/personal-data/personal_data.db"
+        "EMAIL_DB": "/absolute/path/to/TraceMind/.agent_state/email.db"
       }
     }
   }
