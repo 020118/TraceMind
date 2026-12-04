@@ -18,11 +18,14 @@ proactive_v2 支持通过标准 MCP over stdio 连接外部数据源。配置不
 {
   "servers": {
     "health": {
-      "command": ["python", "-m", "health_mcp"],
-      "cwd": "/absolute/path/to/personal-data",
+      "command": ["python", "-m", "health.mcp_server"],
+      "cwd": "/absolute/path/to/TraceMind",
       "env": {
-        "HEALTH_DB": "/absolute/path/to/personal-data/health.db"
-      }
+        "HEALTH_DB": "/absolute/path/to/TraceMind/.agent_state/health.db"
+      },
+      "passive": true,
+      "prefix": "health__",
+      "risk": "read-only"
     }
   }
 }
@@ -35,6 +38,9 @@ proactive_v2 支持通过标准 MCP over stdio 连接外部数据源。配置不
 | `command` | 是 | 可执行文件 + 参数；也接受单个字符串 |
 | `env` | 否 | 传给子进程的环境变量；不要把真实 token 写进仓库 |
 | `cwd` | 否 | 子进程工作目录 |
+| `passive` | 否 | 是否把工具注册到被动 Agent 的 ToolRegistry；默认 `true` |
+| `prefix` | 否 | 被动工具名前缀；默认 `<server>__`，避免多个 MCP Server 重名 |
+| `risk` | 否 | 注册到工具目录的 risk；只读数据源建议 `read-only` |
 
 当前使用标准 MCP 协议（JSON-RPC over stdio），不是自定义 REST。MCP Server 必须实现标准 `initialize` / `tools/list` / `tools/call`。
 

@@ -1,17 +1,24 @@
 {
   "servers": {
     "health": {
-      "command": ["python", "-m", "health_mcp"],
-      "cwd": "/absolute/path/to/personal-data",
+      "command": ["python", "-m", "health.mcp_server"],
+      "cwd": "/absolute/path/to/TraceMind",
       "env": {
-        "HEALTH_DB": "/absolute/path/to/personal-data/health.db"
-      }
+        "HEALTH_DB": "/absolute/path/to/TraceMind/.agent_state/health.db"
+      },
+      "passive": true,
+      "prefix": "health__",
+      "risk": "read-only"
     },
     "email": {
-      "command": ["python", "-m", "email_mcp"],
+      "command": ["python", "-m", "mail.mcp_server"],
+      "cwd": "/absolute/path/to/TraceMind",
       "env": {
-        "EMAIL_DB": "/absolute/path/to/personal-data/personal_data.db"
-      }
+        "EMAIL_DB": "/absolute/path/to/TraceMind/.agent_state/email.db"
+      },
+      "passive": true,
+      "prefix": "email__",
+      "risk": "read-only"
     }
   }
 }
