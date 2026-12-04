@@ -30,6 +30,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shlex
+from pathlib import Path
 from typing import Any
 
 from mcp import ClientSession, StdioServerParameters
@@ -51,13 +53,21 @@ class MCPStdioProxyTool(BaseTool):
         - 生命周期由 MCPStdioServer 管理
     """
 
-    def __init__(self, session: ClientSession, tool_meta: dict):
+    def __init__(
+        self,
+        session: ClientSession,
+        tool_meta: dict,
+        *,
+        remote_name: str | None = None,
+    ):
         """
         session:    已初始化的 MCP ClientSession
         tool_meta:  工具定义字典，包含 name/description/inputSchema
+        remote_name: MCP Server 上的原始工具名（prefix 只影响本地注册名）
         """
         self._session = session
         self.name = tool_meta.get("name", "unknown")
+        self._remote_name = remote_name or self.name
         self.description = tool_meta.get("description", "")
         self._params = (
             tool_meta.get("inputSchema")
@@ -71,11 +81,11 @@ class MCPStdioProxyTool(BaseTool):
 
     async def execute(self, **kwargs: Any) -> str:
         """通过 MCP JSON-RPC 调用远程工具"""
-        logger.info("MCP(stdio) 调用: %s %s", self.name, kwargs)
+        logger.info("MCP(stdio) 调用: %s %s", self._remote_name, kwargs)
         try:
-            result = await self._session.call_tool(self.name, kwargs)
+            result = await self._session.call_tool(self._remote_name, kwargs)
         except Exception as e:
-            logger.exception("MCP(stdio) 工具调用失败: %s", self.name)
+            logger.exception("MCP(stdio) 工具调用失败: %s", self._remote_name)
             return f"工具 '{self.name}' 调用失败: {e}"
 
         # 解析标准 CallToolResult 的 content 数组
@@ -245,12 +255,17 @@ class MCPStdioServer:
         self,
         registry: ToolRegistry,
         prefix: str = "",
+        *,
+        risk: str = "external-side-effect",
+        source_name: str = "stdio",
     ) -> int:
         """将该 MCP Server 的所有工具注册到 ToolRegistry
 
         参数:
-            registry: ToolRegistry 实例
-            prefix:   工具名前缀（可选）
+            registry:    ToolRegistry 实例
+            prefix:      工具名前缀（可选；只影响本地注册名）
+            risk:        注册到本地工具目录的 risk 元数据
+            source_name: 工具来源名（通常为 MCP server 名）
 
         返回:
             成功注册的工具数量
@@ -273,12 +288,14 @@ class MCPStdioServer:
             if prefix:
                 meta = {**meta, "name": f"{prefix}{name}"}
 
-            tool = MCPStdioProxyTool(self._session, meta)
+            tool = MCPStdioProxyTool(
+                self._session, meta, remote_name=name
+            )
             registry.register(
                 tool,
-                risk="external-side-effect",
+                risk=risk,
                 source_type="mcp",
-                source_name="stdio",
+                source_name=source_name,
             )
             count += 1
 
@@ -343,3 +360,76 @@ async def register_mcp_stdio(
     server = await MCPStdioServer.create(command, args, env)
     await server.register_tools(registry, prefix=prefix)
     return server
+
+
+def _load_server_configs(workspace: Path) -> dict[str, dict[str, Any]]:
+    path = Path(workspace) / "mcp_servers.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning("读取 mcp_servers.json 失败: %s", exc)
+        return {}
+    servers = data.get("servers") if isinstance(data, dict) else None
+    return servers if isinstance(servers, dict) else {}
+
+
+async def register_passive_mcp_servers(
+    registry: ToolRegistry,
+    workspace: Path,
+) -> list[MCPStdioServer]:
+    """Read workspace/mcp_servers.json and register passive tools.
+
+    Each server can opt out with ``"passive": false``. Tools are namespaced by
+    default (``server__tool``) so multiple MCP servers do not collide in the
+    shared ToolRegistry.
+    """
+    servers: list[MCPStdioServer] = []
+    for name, raw_config in _load_server_configs(workspace).items():
+        if not isinstance(raw_config, dict):
+            continue
+        if not bool(raw_config.get("passive", True)):
+            continue
+        command = raw_config.get("command", [])
+        if isinstance(command, str):
+            command = shlex.split(command)
+        if not command:
+            logger.warning("MCP Server %s 缺少 command，跳过", name)
+            continue
+        env = {
+            str(key): str(value)
+            for key, value in dict(raw_config.get("env") or {}).items()
+        }
+        cwd = raw_config.get("cwd")
+        prefix = str(raw_config.get("prefix", f"{name}__"))
+        risk = str(raw_config.get("risk", "external-side-effect"))
+        server: MCPStdioServer | None = None
+        try:
+            server = await MCPStdioServer.create(
+                str(command[0]),
+                [str(item) for item in command[1:]],
+                env=env,
+                cwd=str(cwd) if cwd else None,
+            )
+            count = await server.register_tools(
+                registry,
+                prefix=prefix,
+                risk=risk,
+                source_name=name,
+            )
+            servers.append(server)
+            logger.info(
+                "[passive-mcp] %s registered %d tools (prefix=%s)",
+                name,
+                count,
+                prefix,
+            )
+        except Exception as exc:
+            logger.warning("[passive-mcp] %s 注册失败: %s", name, exc)
+            if server is not None:
+                try:
+                    await server.close()
+                except Exception:
+                    pass
+    return servers

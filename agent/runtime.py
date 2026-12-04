@@ -41,7 +41,10 @@ from agent.multi_agent import register_multi_agent_tools
 from agent.tools.filesystem import register_filesystem_tools
 from agent.tools.git_tools import register_git_tools
 from agent.tools.mcp_client import register_mcp_server
-from agent.tools.mcp_stdio_client import register_mcp_stdio
+from agent.tools.mcp_stdio_client import (
+    register_mcp_stdio,
+    register_passive_mcp_servers,
+)
 from agent.tools.knowledge import register_knowledge_tools
 from agent.tools.tool_search import ToolSearchTool
 from agent.tools.weather import GetWeather
@@ -161,6 +164,7 @@ class AgentRuntime:
         self.proactive_loop: Any = None
         self.telegram_channel: Any = None
         self.mcp_amap_server: Any = None
+        self.passive_mcp_servers: list[Any] = []
         self._tasks: list[asyncio.Task[Any]] = []
         self.ready = False
         self.started = False
@@ -390,6 +394,12 @@ class AgentRuntime:
         if self.mcp_amap_server is not None:
             await self.mcp_amap_server.close()
             self.mcp_amap_server = None
+        for server in self.passive_mcp_servers:
+            try:
+                await server.close()
+            except Exception:
+                logger.exception("关闭 passive MCP server 失败")
+        self.passive_mcp_servers.clear()
         if self.memory_service is not None:
             await self.memory_service.close()
             self.memory_service = None
@@ -512,6 +522,13 @@ class AgentRuntime:
                 )
             except Exception as exc:
                 logger.warning("高德 MCP stdio 连接失败: %s", exc)
+
+        try:
+            self.passive_mcp_servers = await register_passive_mcp_servers(
+                self.tools, self.workspace
+            )
+        except Exception as exc:
+            logger.warning("passive MCP server 注册失败: %s", exc)
 
     async def _initialize_memory(self) -> None:
         if not self.config.memory.enabled:
